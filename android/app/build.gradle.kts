@@ -21,7 +21,9 @@ android {
     }
 
     defaultConfig {
-        ndk.abiFilters.addAll(listOf("arm64-v8a", "x86_64"))
+        val supportedAbis = mapOf("android-arm64" to "arm64-v8a", "android-x64" to "x86_64")
+        val requested = providers.gradleProperty("target-platform").orNull
+        ndk.abiFilters.addAll(requested?.split(",")?.mapNotNull(supportedAbis::get) ?: supportedAbis.values)
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "ru.aniparser.aniparser_mobile"
         // You can update the following values to match your application needs.
