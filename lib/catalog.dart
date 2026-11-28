@@ -88,7 +88,7 @@ class Shelf extends StatelessWidget {
       key: ValueKey(revision),
       () => history
           ? core('collection', {'collection': 'history'})
-          : core('feed', {}),
+          : core('search', {'status': 'ongoing', 'sort': 'views'}),
       (data) {
         final list = rows(data);
         if (history && list.isEmpty) return const SizedBox.shrink();
@@ -185,7 +185,13 @@ class PosterCard extends StatelessWidget {
         const SizedBox(height: 4),
         Text(titleOf(item), maxLines: 2, overflow: TextOverflow.ellipsis),
         if (item['save_data']?['episode'] != null)
-          Text('Серия ${item['save_data']['episode']}', maxLines: 1),
+          Text('Серия ${item['save_data']['episode']}', maxLines: 1)
+        else if (item['anime_status']?['title'] != null)
+          Text(
+            item['anime_status']['title'],
+            maxLines: 1,
+            style: Theme.of(context).textTheme.labelMedium,
+          ),
       ],
     ),
   );

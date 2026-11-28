@@ -37,10 +37,14 @@ Json dispatch(const Json &request) {
   if (method == "feed") return checked(yani::getFeed()).schedule;
   if (method == "search") {
     yani::SearchInput search;
-    search.q = request.at("query");
+    if (request.contains("query")) search.q = request.at("query");
+    if (request.contains("status")) search.status = std::vector<std::string>{request.at("status").get<std::string>()};
     search.limit = 50;
     search.offset = request.value("offset", 0u);
-    if (request.contains("sort")) search.sort = request.at("sort");
+    if (request.contains("sort")) {
+      search.sort = request.at("sort");
+      search.sort_forward = *search.sort == "title";
+    }
     if (request.contains("min_rating")) search.min_rating = request.at("min_rating");
     return checked(yani::searchTitles(search));
   }

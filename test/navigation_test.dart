@@ -57,7 +57,8 @@ void main() {
     await t.pumpWidget(
       AniParser(
         core: (method, args) async {
-          if (method == 'search') requests.add(args);
+          if (method == 'search' && args.containsKey('query'))
+            requests.add(args);
           return [];
         },
       ),
