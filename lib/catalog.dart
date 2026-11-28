@@ -91,45 +91,48 @@ class Shelf extends StatelessWidget {
           : core('feed', {}),
       (data) {
         final list = rows(data);
-        if (list.isEmpty)
-          return Center(
-            child: Text(history ? 'История пока пуста' : 'Нет онгоингов'),
-          );
-        return ListView.separated(
-          key: PageStorageKey(title),
-          scrollDirection: Axis.horizontal,
-          itemCount: list.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 12),
-          itemBuilder: (_, i) =>
-              SizedBox(width: 110, child: PosterCard(card(list[i]))),
+        if (history && list.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pushNamed(context, route),
+                  child: const Text('Все'),
+                ),
+              ],
+            ),
+            if (list.isEmpty)
+              const Text('Нет онгоингов')
+            else
+              SizedBox(
+                height: 170 + MediaQuery.textScalerOf(context).scale(16) * 4.5,
+                child: ListView.separated(
+                  key: PageStorageKey(title),
+                  scrollDirection: Axis.horizontal,
+                  itemCount: list.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (_, i) =>
+                      SizedBox(width: 110, child: PosterCard(card(list[i]))),
+                ),
+              ),
+          ],
         );
       },
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(title, style: Theme.of(context).textTheme.titleLarge),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pushNamed(context, route),
-              child: const Text('Все'),
-            ),
-          ],
-        ),
-        SizedBox(
-          height: 170 + MediaQuery.textScalerOf(context).scale(16) * 4.5,
-          child: history
-              ? ValueListenableBuilder(
-                  valueListenable: libraryRevision,
-                  builder: (_, v, _) => items(v),
-                )
-              : items(0),
-        ),
-      ],
-    );
+    return history
+        ? ValueListenableBuilder(
+            valueListenable: libraryRevision,
+            builder: (_, v, _) => items(v),
+          )
+        : items(0);
   }
 }
 
@@ -492,8 +495,19 @@ class Schedule extends StatelessWidget {
                 child: ListTile(
                   leading: Cover(item),
                   title: Text(titleOf(item)),
-                  subtitle: Text(
-                    'Серии ${count(ep['aired'])} / ${count(ep['count'])}\nСлед. серия  ${date(ep['next_date'])}\nПрош. серия  ${date(ep['prev_date'])}',
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if ((item['description'] as String?)?.isNotEmpty == true)
+                        Text(
+                          item['description'],
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      Text(
+                        'Серии ${count(ep['aired'])} / ${count(ep['count'])}\nСлед. серия  ${date(ep['next_date'])}\nПрош. серия  ${date(ep['prev_date'])}',
+                      ),
+                    ],
                   ),
                   onTap: () => Navigator.pushNamed(
                     context,
