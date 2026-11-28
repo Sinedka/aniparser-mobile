@@ -33,6 +33,16 @@
           sdkRoot = "${androidComposition.androidsdk}/libexec/android-sdk";
         in
         {
+          emulator = pkgs.mkShell {
+            packages = [ (pkgs.androidenv.emulateApp {
+              name = "aniparser-emulator";
+              deviceName = "AniParser";
+              platformVersion = "35";
+              abiVersion = "x86_64";
+              systemImageType = "google_apis";
+              androidEmulatorFlags = "-no-window -no-audio -no-snapshot -gpu swiftshader_indirect -memory 2048";
+            }) ];
+          };
           default = pkgs.mkShell {
             packages = with pkgs; [
               flutter
