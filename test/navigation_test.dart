@@ -1,0 +1,55 @@
+import 'package:aniparser_mobile/main.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  testWidgets('Home shelves navigate and retain horizontal scroll', (t) async {
+    final items = List.generate(
+      16,
+      (i) => {
+        'anime_id': i + 1,
+        'title': 'Тайтл $i',
+        'episodes': {'aired': 2, 'count': 12},
+      },
+    );
+    await t.pumpWidget(AniParser(core: (method, args) async => items));
+    await t.pumpAndSettle();
+    final shelf = find.byKey(const PageStorageKey('Продолжить просмотр'));
+    double offset() => t
+        .state<ScrollableState>(
+          find.descendant(of: shelf, matching: find.byType(Scrollable)).first,
+        )
+        .position
+        .pixels;
+    await t.drag(shelf, const Offset(-450, 0));
+    await t.pumpAndSettle();
+    final saved = offset();
+    expect(saved, greaterThan(0));
+    await t.tap(find.text('Все').first);
+    await t.pumpAndSettle();
+    expect(
+      t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'История')).selected,
+      isTrue,
+    );
+    expect(
+      ModalRoute.of(t.element(find.text('История')))?.settings.name,
+      '/library?tab=history',
+    );
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(offset(), saved);
+    await t.tap(find.text('Все').last);
+    await t.pumpAndSettle();
+    expect(find.text('Расписание'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.tap(find.text('Аккаунт'));
+    await t.pumpAndSettle();
+    expect(find.text('В процессе'), findsOneWidget);
+    await t.tap(find.byIcon(Icons.menu));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Настройки'));
+    await t.pumpAndSettle();
+    expect(find.text('О приложении'), findsOneWidget);
+  });
+}

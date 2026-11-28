@@ -1,0 +1,6 @@
+analyzer:
+  exclude:
+    - out/**
+    - third_party/**
+    - build/**
+    - android/**
