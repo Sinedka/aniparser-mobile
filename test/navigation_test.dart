@@ -52,4 +52,35 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('О приложении'), findsOneWidget);
   });
+  testWidgets('Search debounces text and applies core filters', (t) async {
+    final requests = <Map<String, dynamic>>[];
+    await t.pumpWidget(
+      AniParser(
+        core: (method, args) async {
+          if (method == 'search') requests.add(args);
+          return [];
+        },
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Поиск'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'нар');
+    await t.pump(const Duration(milliseconds: 100));
+    await t.enterText(find.byType(TextField), 'наруто');
+    await t.pump(const Duration(milliseconds: 349));
+    expect(requests, isEmpty);
+    await t.pump(const Duration(milliseconds: 1));
+    await t.pumpAndSettle();
+    expect(requests.single['query'], 'наруто');
+    await t.tap(find.byTooltip('Фильтры'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Год'));
+    await t.tap(find.text('Применить'));
+    await t.pumpAndSettle();
+    expect(requests.last, {'query': 'наруто', 'offset': 0, 'sort': 'year'});
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('Онгоинги'), findsOneWidget);
+  });
 }

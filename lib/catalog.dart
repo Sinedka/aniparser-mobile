@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'player.dart';
@@ -194,7 +196,87 @@ class Search extends StatefulWidget {
 }
 
 class _SearchState extends State<Search> {
+  Timer? debounce;
   String query = '';
+  String sort = '';
+  int rating = 0, offset = 0;
+
+  void submit(String value) {
+    debounce?.cancel();
+    final text = value.trim();
+    if (query != text)
+      setState(() {
+        query = text;
+        offset = 0;
+      });
+  }
+
+  Future<void> filters() async {
+    var selectedSort = sort;
+    var minimum = rating;
+    final apply = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Сортировка',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final entry in const {
+                      '': 'По умолчанию',
+                      'rating': 'Рейтинг',
+                      'year': 'Год',
+                      'title': 'Название',
+                    }.entries)
+                      ChoiceChip(
+                        label: Text(entry.value),
+                        selected: selectedSort == entry.key,
+                        onSelected: (_) =>
+                            refresh(() => selectedSort = entry.key),
+                      ),
+                  ],
+                ),
+                Text('Минимальный рейтинг · $minimum'),
+                Slider(
+                  value: minimum.toDouble(),
+                  min: 0,
+                  max: 10,
+                  divisions: 10,
+                  onChanged: (v) => refresh(() => minimum = v.round()),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('Применить'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (apply == true && mounted)
+      setState(() {
+        sort = selectedSort;
+        rating = minimum;
+        offset = 0;
+      });
+  }
+
+  @override
+  void dispose() {
+    debounce?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     children: [
@@ -202,19 +284,58 @@ class _SearchState extends State<Search> {
         padding: const EdgeInsets.all(16),
         child: TextField(
           textInputAction: TextInputAction.search,
-          decoration: const InputDecoration(
-            prefixIcon: Icon(Icons.search),
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search),
             labelText: 'Название аниме',
+            suffixIcon: IconButton(
+              tooltip: 'Фильтры',
+              onPressed: filters,
+              icon: const Icon(Icons.tune),
+            ),
           ),
-          onSubmitted: (v) => setState(() => query = v.trim()),
+          onChanged: (value) {
+            debounce?.cancel();
+            debounce = Timer(
+              const Duration(milliseconds: 350),
+              () => submit(value),
+            );
+          },
+          onSubmitted: submit,
         ),
       ),
       if (query.isNotEmpty)
         Expanded(
           child: Query(
-            key: ValueKey(query),
-            () => widget.core('search', {'query': query}),
-            (data) => CardList(rows(data)),
+            key: ValueKey((query, sort, rating, offset)),
+            () => widget.core('search', {
+              'query': query,
+              'offset': offset,
+              if (sort.isNotEmpty) 'sort': sort,
+              if (rating > 0) 'min_rating': rating,
+            }),
+            (data) => Column(
+              children: [
+                Expanded(child: CardList(rows(data))),
+                if (offset > 0 || rows(data).length == 50)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      TextButton(
+                        onPressed: offset > 0
+                            ? () => setState(() => offset -= 50)
+                            : null,
+                        child: const Text('Назад'),
+                      ),
+                      TextButton(
+                        onPressed: rows(data).length == 50
+                            ? () => setState(() => offset += 50)
+                            : null,
+                        child: const Text('Далее'),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
           ),
         ),
     ],
@@ -312,6 +433,11 @@ class CardList extends StatelessWidget {
           itemBuilder: (_, i) => ListTile(
             leading: Cover(items[i]),
             title: Text(titleOf(items[i])),
+            subtitle: items[i]['save_data'] == null
+                ? null
+                : Text(
+                    'Серия ${items[i]['save_data']['episode']} · ${Duration(seconds: items[i]['save_data']['time'] ?? 0).inMinutes} мин',
+                  ),
             onTap: () =>
                 Navigator.pushNamed(context, '/anime/${items[i]['anime_id']}'),
           ),
@@ -429,6 +555,17 @@ class _DetailsState extends State<Details> {
         };
         final active = statuses[anime['status']];
         final alias = anime['remote_ids']?['anilibria_alias'];
+        final metadata = [
+          anime['type']?['name'],
+          if ((anime['year'] ?? 0) > 0) anime['year'],
+          anime['anime_status']?['title'],
+          if ((anime['rating']?['average'] ?? 0) > 0)
+            '★ ${(anime['rating']['average'] as num).toStringAsFixed(1)}',
+        ].where((v) => v != null && v != '').join(' · ');
+        final genres = rows(anime['genres'] ?? [])
+            .map((g) => g['title'])
+            .whereType<String>()
+            .join(', ');
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
@@ -441,9 +578,13 @@ class _DetailsState extends State<Details> {
               titleOf(anime),
               style: Theme.of(context).textTheme.headlineSmall,
             ),
+            if (metadata.isNotEmpty) Text(metadata),
+            if (genres.isNotEmpty) Text(genres),
             FilledButton.icon(
               icon: const Icon(Icons.play_arrow),
-              label: const Text('Смотреть'),
+              label: Text(
+                anime['save_data'] == null ? 'Смотреть' : 'Продолжить просмотр',
+              ),
               onPressed:
                   rows(anime['players']).isEmpty &&
                       (alias == null || alias == '')
@@ -471,6 +612,25 @@ class _DetailsState extends State<Details> {
             ),
             const SizedBox(height: 12),
             Text(anime['description'] ?? ''),
+            if (rows(anime['viewing_order'] ?? []).isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text(
+                'Порядок просмотра',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              for (final related in rows(anime['viewing_order']))
+                ListTile(
+                  title: Text(titleOf(related)),
+                  onTap:
+                      related['anime_id'] == widget.id ||
+                          (related['anime_id'] ?? 0) <= 0
+                      ? null
+                      : () => Navigator.pushNamed(
+                          context,
+                          '/anime/${related['anime_id']}',
+                        ),
+                ),
+            ],
           ],
         );
       },

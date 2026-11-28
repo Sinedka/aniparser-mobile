@@ -39,6 +39,9 @@ Json dispatch(const Json &request) {
     yani::SearchInput search;
     search.q = request.at("query");
     search.limit = 50;
+    search.offset = request.value("offset", 0u);
+    if (request.contains("sort")) search.sort = request.at("sort");
+    if (request.contains("min_rating")) search.min_rating = request.at("min_rating");
     return checked(yani::searchTitles(search));
   }
   if (method == "details") {
