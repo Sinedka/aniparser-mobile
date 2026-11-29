@@ -1,0 +1,83 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/core_api.dart';
+import '../../shared/anime_record.dart';
+import '../../shared/widgets/anime_cover.dart';
+import '../../shared/widgets/page_header.dart';
+import '../../shared/widgets/query_view.dart';
+
+String date(dynamic timestamp, {bool day = false}) {
+  if (timestamp is! int || timestamp <= 0 || timestamp > 8640000000000)
+    return day ? 'Без даты' : '—';
+  final dt = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
+  String pad(int n) => n.toString().padLeft(2, '0');
+  final d = '${pad(dt.day)}.${pad(dt.month)}.${dt.year}';
+  return day ? d : '$d ${pad(dt.hour)}:${pad(dt.minute)}';
+}
+
+class SchedulePage extends StatelessWidget {
+  const SchedulePage(this.core, {super.key});
+  final CoreCall core;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: const PageHeader('Расписание'),
+    body: QueryView(() => core('feed', {}), (data) {
+      int sortTime(RecordData r) {
+        final t = r['episodes']?['next_date'] as int?;
+        return t != null && t > 0 ? t : 9000000000000;
+      }
+
+      final items = rows(data).toList()
+        ..sort((a, b) => sortTime(a).compareTo(sortTime(b)));
+      if (items.isEmpty) return const Center(child: Text('Расписание пусто'));
+      String? prev;
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: items.map((item) {
+          final ep = item['episodes'] as RecordData;
+          final day = date(ep['next_date'], day: true);
+          final header = prev != day;
+          prev = day;
+          String count(dynamic n) => n is int && n > 0 ? '$n' : '?';
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (header)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    day,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+              Card(
+                child: ListTile(
+                  leading: AnimeCover(item),
+                  title: Text(titleOf(item)),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if ((item['description'] as String?)?.isNotEmpty == true)
+                        Text(
+                          item['description'],
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      Text(
+                        'Серии ${count(ep['aired'])} / ${count(ep['count'])}\nСлед. серия  ${date(ep['next_date'])}\nПрош. серия  ${date(ep['prev_date'])}',
+                      ),
+                    ],
+                  ),
+                  onTap: () => Navigator.pushNamed(
+                    context,
+                    '/anime/${item['anime_id']}',
+                  ),
+                ),
+              ),
+            ],
+          );
+        }).toList(),
+      );
+    }),
+  );
+}

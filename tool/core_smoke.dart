@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import '../lib/core.dart';
+import 'package:aniparser_mobile/core/native_core.dart';
 
 Future<void> main(List<String> args) async {
   final directory = Platform.environment['ANIPARSER_DATA_DIR'];

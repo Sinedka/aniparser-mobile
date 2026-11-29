@@ -1,102 +1,23 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
-import 'core.dart';
-import 'catalog.dart' show rows, libraryRevision;
+import '../../core/core_api.dart';
+import '../library/collections.dart';
+import 'episode_controls.dart';
+import 'opening_clock.dart';
+import 'player_timeline.dart';
 
-Future<void> openPlayer(
-  BuildContext context,
-  CoreCall core,
-  RecordData anime,
-) async {
-  try {
-    await SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    if (context.mounted)
-      await Navigator.push<void>(
-        context,
-        MaterialPageRoute(
-          settings: RouteSettings(name: '/watch/${anime['anime_id']}'),
-          builder: (_) => Player(core, anime),
-        ),
-      );
-  } finally {
-    await SystemChrome.setPreferredOrientations([]);
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  }
-}
-
-class OpeningClock {
-  OpeningClock.from(dynamic data, {Stopwatch? stopwatch})
-    : elapsed = stopwatch ?? Stopwatch() {
-    final startSeconds = double.tryParse('${data?['time']}');
-    final length = double.tryParse('${data?['length']}');
-    if (startSeconds != null &&
-        length != null &&
-        startSeconds >= 0 &&
-        length > 0 &&
-        (startSeconds + length).isFinite &&
-        startSeconds + length < 86400) {
-      start = Duration(milliseconds: (startSeconds * 1000).round());
-      end = Duration(milliseconds: ((startSeconds + length) * 1000).round());
-    }
-  }
-  Duration? start, end;
-  bool dismissed = false;
-  bool shown = false;
-  final Stopwatch elapsed;
-  bool get expired => elapsed.isRunning && remaining == 0 && !dismissed;
-  Duration? takeTarget() {
-    if (dismissed || !shown) return null;
-    cancel();
-    return end;
-  }
-
-  int get remaining => (5 - elapsed.elapsed.inSeconds).clamp(0, 5);
-  bool update(VideoPlayerValue value, bool foreground) {
-    final inside =
-        !dismissed &&
-        start != null &&
-        value.position >= start! &&
-        value.position < end! &&
-        end! <= value.duration;
-    if (!inside && shown) cancel();
-    if (value.hasError) cancel();
-    if (inside &&
-        foreground &&
-        value.isPlaying &&
-        !value.isBuffering &&
-        !dismissed) {
-      shown = true;
-      elapsed.start();
-    } else {
-      elapsed.stop();
-      if (!inside) elapsed.reset();
-    }
-    return inside && shown && !dismissed;
-  }
-
-  void cancel() {
-    dismissed = true;
-    elapsed.stop();
-  }
-}
-
-class Player extends StatefulWidget {
-  const Player(this.core, this.anime, {super.key});
+class PlayerPage extends StatefulWidget {
+  const PlayerPage(this.core, this.anime, {super.key});
   final CoreCall core;
   final RecordData anime;
   @override
-  State<Player> createState() => _PlayerState();
+  State<PlayerPage> createState() => _PlayerState();
 }
 
-class _PlayerState extends State<Player> with WidgetsBindingObserver {
+class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   late final sources = List<RecordData>.of(rows(widget.anime['players']));
   int source = 0, dub = 0, episode = 0, quality = 0, version = 0;
   double speed = 1;
@@ -376,11 +297,6 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
     showControls();
   }
 
-  String timeLabel(Duration value) {
-    final seconds = (value.inSeconds % 60).toString().padLeft(2, '0');
-    return '${value.inMinutes}:$seconds';
-  }
-
   Widget menu() {
     ListTile option(String text, VoidCallback fn, {bool selected = false}) =>
         ListTile(
@@ -559,67 +475,20 @@ class _PlayerState extends State<Player> with WidgetsBindingObserver {
                     ),
                   ),
                 if (ready && controls && error == null && !v!.hasError)
-                  Center(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          onPressed: episode > 0
-                              ? () => switchTo(ep: episode - 1)
-                              : null,
-                          tooltip: 'Предыдущая серия',
-                          icon: const Icon(Icons.skip_previous),
-                        ),
-                        IconButton(
-                          iconSize: 46,
-                          tooltip: v.isPlaying ? 'Пауза' : 'Воспроизвести',
-                          onPressed: () {
-                            v.isPlaying ? video?.pause() : video?.play();
-                            showControls();
-                          },
-                          icon: Icon(
-                            v.isPlaying ? Icons.pause : Icons.play_arrow,
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: episode + 1 < episodes.length
-                              ? () => switchTo(ep: episode + 1)
-                              : null,
-                          tooltip: 'Следующая серия',
-                          icon: const Icon(Icons.skip_next),
-                        ),
-                      ],
-                    ),
+                  EpisodeControls(
+                    isPlaying: v.isPlaying,
+                    onPrevious: episode > 0
+                        ? () => switchTo(ep: episode - 1)
+                        : null,
+                    onPlayPause: () {
+                      v.isPlaying ? video?.pause() : video?.play();
+                      showControls();
+                    },
+                    onNext: episode + 1 < episodes.length
+                        ? () => switchTo(ep: episode + 1)
+                        : null,
                   ),
-                if (ready && controls)
-                  Align(
-                    alignment: Alignment.bottomCenter,
-                    child: SafeArea(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 12,
-                        ),
-                        child: Row(
-                          children: [
-                            Text(timeLabel(v!.position)),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: VideoProgressIndicator(
-                                video!,
-                                allowScrubbing: true,
-                                colors: const VideoProgressColors(
-                                  playedColor: Color(0xff1ed760),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(timeLabel(v.duration)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+                if (ready && controls) PlayerTimeline(video!),
                 if (hud && sheet == null)
                   Positioned(
                     right: 20,

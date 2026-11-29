@@ -4,8 +4,7 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
-typedef RecordData = Map<String, dynamic>;
-typedef CoreCall = Future<dynamic> Function(String method, RecordData args);
+import 'core_api.dart';
 
 Future<dynamic> callCore(String method, RecordData args) =>
     Isolate.run(() => _request({'method': method, ...args}));

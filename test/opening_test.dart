@@ -1,4 +1,4 @@
-import 'package:aniparser_mobile/player.dart';
+import 'package:aniparser_mobile/features/player/opening_clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
 
