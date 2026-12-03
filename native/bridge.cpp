@@ -2,6 +2,8 @@
 #include "server.hpp"
 #include <cstdlib>
 #include <cstring>
+#include <future>
+#include <memory>
 #include <stdexcept>
 
 namespace {
@@ -28,6 +30,33 @@ const std::map<std::string, Collection> collections{
     {"dropped", {&Server::getDroppedSnapshot, &Server::addDropped, &Server::removeDropped}}
 };
 
+yani::AnimeResult loadAnimeDetails(Server &server, std::int64_t id) {
+  if (id <= 0) throw std::invalid_argument("Invalid anime ID");
+  std::optional<yani::AnimeResult> cached;
+  auto refresh = std::make_shared<std::promise<yani::Result<yani::AnimeResult>>>();
+  const auto subscription = server.subscribeAnime(id,
+      [&cached, refresh](std::int64_t, std::optional<yani::AnimeResult> anime,
+                         bool updated, std::optional<yani::ApiError> error) {
+        // Core delivers the initial snapshot before subscribeAnime returns.
+        if (!updated) {
+          cached = std::move(anime);
+        } else if (anime) {
+          refresh->set_value(std::move(*anime));
+        } else {
+          refresh->set_value(std::unexpected(error.value_or(
+              yani::ApiError{.message = "Anime details unavailable"})));
+        }
+      });
+
+  // A nonzero subscription receives one refresh and is then removed by Core.
+  if (subscription != 0) {
+    auto latest = refresh->get_future().get();
+    if (latest || !cached) return checked(std::move(latest));
+  }
+  if (!cached) throw std::runtime_error("Anime details unavailable");
+  return std::move(*cached);
+}
+
 Json dispatch(const Json &request) {
   static Core core;
   static Server server(core);
@@ -49,7 +78,7 @@ Json dispatch(const Json &request) {
     return checked(yani::searchTitles(search));
   }
   if (method == "details") {
-    auto anime = Server::animeToJson(checked(yani::getAnime(std::to_string(id), true)));
+    auto anime = Server::animeToJson(loadAnimeDetails(server, id));
     anime["favorite"] = server.isFavorite(id);
     anime["status"] = server.getStatus(id);
     if (auto save = server.getAnimeSaveData(id)) anime["save_data"] = Server::animeSaveDataToJson(*save);
