@@ -1,35 +1,68 @@
-// Linux host smoke test. Run with the built bridge on LD_LIBRARY_PATH and
-// ANIPARSER_DATA_DIR set to a new empty directory. First open uses the live API.
-import 'dart:ffi';
+// Linux host integration test with the real upstream IPC process and live catalog.
 import 'dart:io';
 
 import 'package:aniparser_mobile/app/app.dart';
 import 'package:aniparser_mobile/shared/widgets/anime_cover.dart';
-import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-void blockNativeNetwork(int port) {
-  final setenv = DynamicLibrary.process()
-      .lookupFunction<
-        Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Int32),
-        int Function(Pointer<Utf8>, Pointer<Utf8>, int)
-      >('setenv');
-  using((arena) {
-    for (final entry in {
-      'https_proxy': 'http://127.0.0.1:$port',
-      'no_proxy': '',
-      'NO_PROXY': '',
-    }.entries) {
-      expect(
-        setenv(
-          entry.key.toNativeUtf8(allocator: arena),
-          entry.value.toNativeUtf8(allocator: arena),
-          1,
-        ),
-        0,
-      );
+import 'test_core_server.dart';
+
+// Only this test process can reach the loopback proxy. It tunnels TLS to the
+// catalog; closing it also interrupts keep-alive connections in the child core.
+class CatalogConnection {
+  CatalogConnection(this.listener);
+  final HttpServer listener;
+  final sockets = <Socket>{};
+  bool offline = false;
+
+  static Future<CatalogConnection> start() async {
+    final proxy = CatalogConnection(
+      await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+    );
+    proxy.listener.listen(proxy.connect);
+    return proxy;
+  }
+
+  Future<void> connect(HttpRequest request) async {
+    if (request.method != 'CONNECT' ||
+        request.uri.toString() != 'api.yani.tv:443') {
+      request.response.statusCode = HttpStatus.forbidden;
+      await request.response.close();
+      return;
     }
-  });
+    final client = await request.response.detachSocket(writeHeaders: false);
+    Socket? remote;
+    try {
+      final upstream = await Socket.connect(
+        'api.yani.tv',
+        443,
+        timeout: const Duration(seconds: 10),
+      );
+      remote = upstream;
+      if (offline) return;
+      sockets.addAll([client, upstream]);
+      client.write('HTTP/1.1 200 Connection established\r\n\r\n');
+      await client.flush();
+      await Future.wait([
+        upstream.addStream(client),
+        client.addStream(upstream),
+      ], eagerError: true);
+    } on IOException {
+      // The offline step deliberately interrupts the TLS tunnel.
+    } finally {
+      client.destroy();
+      remote?.destroy();
+      sockets.removeAll([client, if (remote != null) remote]);
+    }
+  }
+
+  Future<void> disconnect() async {
+    offline = true;
+    for (final socket in sockets.toList()) {
+      socket.destroy();
+    }
+    await listener.close(force: true);
+  }
 }
 
 Future<void> waitFor(WidgetTester tester, Finder finder) async {
@@ -49,11 +82,19 @@ void main() {
   testWidgets(
     'Open a title, go home, block network and reopen the same title',
     (t) async {
-      final path = Platform.environment['ANIPARSER_DATA_DIR'];
-      if (path == null || Directory(path).listSync().isNotEmpty) {
-        fail('Use a new empty ANIPARSER_DATA_DIR');
-      }
-      await t.pumpWidget(const AniParser());
+      final proxy = (await t.runAsync(CatalogConnection.start))!;
+      addTearDown(proxy.disconnect);
+      final backend = (await t.runAsync(
+        () => TestCoreServer.start(
+          environment: {
+            'https_proxy': 'http://127.0.0.1:${proxy.listener.port}',
+            'no_proxy': '',
+            'NO_PROXY': '',
+          },
+        ),
+      ))!;
+      addTearDown(backend.stop);
+      await t.pumpWidget(AniParser(core: backend.client.call));
       final covers = find.byType(AnimeCover);
       await waitFor(t, covers);
       final title = t.widget<AnimeCover>(covers.first).item['title'] as String;
@@ -63,22 +104,20 @@ void main() {
       await t.pageBack();
       await t.pumpAndSettle();
 
-      // Reject connections from libcurl in this test process only.
-      final proxy = await t.runAsync(() async {
-        final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-        server.listen((socket) => socket.destroy());
-        return server;
-      });
-      addTearDown(() => proxy!.close());
-      blockNativeNetwork(proxy!.port);
+      await t.runAsync(proxy.disconnect);
       await t.tap(covers.first);
       await waitFor(t, find.text('Смотреть'));
       expect(find.text(title), findsOneWidget);
       await t.pageBack();
       await t.pumpAndSettle();
 
-      await t.tap(covers.at(1));
-      await waitFor(t, find.text('Повторить'));
+      // Search can prime partial cards. Use a fresh query as the cold control.
+      await t.runAsync(() async {
+        await expectLater(
+          backend.client.call('search', {'query': 'offline-ipc-control'}),
+          throwsStateError,
+        );
+      });
     },
   );
 }

@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/core_api.dart';
-import '../core/native_core.dart';
+import '../core/ipc_core.dart';
 import '../features/anime/anime_details_page.dart';
 import '../features/schedule/schedule_page.dart';
 import '../features/settings/settings_page.dart';

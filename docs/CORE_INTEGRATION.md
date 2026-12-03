@@ -10,27 +10,37 @@ flutter pub get
 flutter build apk --debug --target-platform android-arm64,android-x64
 ```
 
-NDK собирает API, Core, cache и in-process фасад Server. vcpkg собирает CPR, curl, OpenSSL и их зависимости для каждой ABI в отдельный каталог. Минимальный API Android — 28, в соответствии с triplet vcpkg. Для USB используйте `adb devices -l` и `flutter run -d <serial>`. Для временного AVD с KVM запустите во втором терминале `nix develop .#emulator -c run-test-emulator`. По умолчанию профиль запускается без окна. Для интерактивного просмотра используйте `NIX_ANDROID_EMULATOR_FLAGS="-gpu auto -memory 2048" nix develop .#emulator -c run-test-emulator`.
+NDK собирает штатный сервер IPC вместе с API и кэшем ядра в libaniparser_service.so. Android запускает его в закрытом сервисе в процессе `:core`. vcpkg собирает CPR, curl, OpenSSL и их зависимости для каждой ABI в отдельный каталог. Минимальный API Android — 28, в соответствии с triplet vcpkg. Для USB используйте `adb devices -l` и `flutter run -d <serial>`. Для временного AVD с KVM запустите во втором терминале `nix develop .#emulator -c run-test-emulator`. По умолчанию профиль запускается без окна. Для интерактивного просмотра используйте `NIX_ANDROID_EMULATOR_FLAGS="-gpu auto -memory 2048" nix develop .#emulator -c run-test-emulator`.
 
-На Linux можно отдельно проверить C ABI, запись истории и позиции:
+Для проверки IPC на Linux соберите штатный исполняемый файл ядра. Тесты запускают его в отдельном процессе с временным каталогом данных.
 
 ```sh
 cmake -S native -B out/host -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build out/host -j2
-ANIPARSER_DATA_DIR="$(mktemp -d)" LD_LIBRARY_PATH="$PWD/out/host" dart run tool/core_smoke.dart --live
+cmake --build out/host --target aniparser_server -j2
+dart run tool/core_smoke.dart --live
+flutter test tool/offline_details_test.dart
 ```
 
-Флаг `--live` дополнительно запрашивает расписание, карточку и варианты потока у реальных провайдеров. Для Android каталог данных задаёт MainActivity до запуска Flutter. MainActivity экспортирует системные сертификаты Android из AndroidCAStore в закрытый PEM приложения. При создании каждого curl handle Android-мост передаёт путь к нему через CURLOPT_CAINFO. Проверка цепочки TLS и имени хоста включена.
+Флаг `--live` дополнительно запрашивает расписание, карточку и варианты потока у реальных провайдеров. Сервис использует прежний filesDir для сохранений и экспортирует системные сертификаты Android из AndroidCAStore в закрытый PEM приложения. При создании каждого curl handle Android-мост передаёт путь к нему через CURLOPT_CAINFO. Проверка цепочки TLS и имени хоста включена.
 
 ## Вызовы
 
-`aniparser_call` принимает UTF-8 JSON и возвращает выделенный библиотекой ответ. Обёртка Dart выполняет запрос в isolate и освобождает ответ через `aniparser_free`. Feed, поиск и полная карточка используют API ядра. Фасад сохраняет историю, избранное, взаимоисключающие статусы и позицию просмотра. Для карточек коллекции запрашиваются метаданные по странице ID. Ошибка запроса метаданных оставляет доступными сохранённые ID.
+Flutter получает путь к сокету из `MainActivity` после привязки `CoreService`. Команды и ответы передаются как JSON Lines по сокету `filesDir/core.sock` с правами 0600. JNI запускает и останавливает слушатель внутри процесса сервиса. На Linux клиент может получить путь из `ANIPARSER_IPC_SOCKET`.
+
+Для каждого запроса клиент открывает отдельное соединение. Это позволяет полке истории и странице библиотеки одновременно читать разные страницы одной коллекции. Для подписок клиент читает начальный снимок и ожидает обновление при `refreshing: true`. Ошибка обновления оставляет доступными полученные данные. При закрытии соединения сервер освобождает его подписки.
+
+| Данные экрана | Команды IPC v3 |
+| --- | --- |
+| Поиск, полка онгоингов, расписание | `subscribeSearch`, `subscribeFeed` |
+| Карточка аниме | `subscribeAnime`, `isFavorite`, `getStatus`, `getAnimeSaveData` |
+| Библиотека | `subscribeHistory`, `subscribeFavorites` и подписки статусов, соответствующие команды добавления и удаления |
+| Плеер | `getVideoOptions`, `getAnilibriaVideos`, `updateAnimeSaveData`, `addHistory` |
 
 Ответ details содержит реальные players → dubbers → episodes. Обычный источник разрешается через getVideoOptions, AniLibria через getAnilibriaVideos. Core хранит последний выбор источника, озвучки, серии и времени на тайтл. Долговременное независимое хранение позиции каждой серии потребует расширения upstream.
 
 Поля skips.opening.time и length конкретного видео задают старт и длительность в секундах. Это соответствует SkipButton.tsx в версии ПК. Для ветки AniLibria нормализатор ядра отдаёт ordinal и qualities без границ опенинга.
 
-## Проверка 28 ноября 2026
+## Архив проверки сборки с FFI от 28 ноября 2026
 
 На Linux smoke-тест загрузил библиотеку через Dart FFI, прочитал сохранённый файл ядра после операций с историей, избранным, статусами и прогрессом. Live-запрос вернул 300 записей расписания и три качества Kodik. Обе Android ABI прошли debug-сборку. Проверены содержимое APK и подпись arm64 APK.
 

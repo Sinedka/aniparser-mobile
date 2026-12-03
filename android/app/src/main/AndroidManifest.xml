@@ -4,6 +4,7 @@
         android:label="AniParser"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <service android:name=".CoreService" android:exported="false" android:process=":core" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
