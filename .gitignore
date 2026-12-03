@@ -1,0 +1,32 @@
+# Flutter, Dart and native build outputs
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+coverage/
+out/
+cmake-build-*/
+.gradle/
+
+# Local Nix environment and editors
+/.envrc
+.direnv/
+/result
+/result-*
+.idea/
+*.iml
+.vscode/settings.json
+.DS_Store
+
+# Local configuration and signing material
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.pem
+*.p12
+*.mobileprovision
