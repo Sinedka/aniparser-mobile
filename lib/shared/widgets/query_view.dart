@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 class QueryView extends StatefulWidget {
-  const QueryView(this.load, this.render, {super.key});
+  const QueryView(this.load, this.render, {super.key, required this.loading});
+  final Widget loading;
   final Future<dynamic> Function() load;
   final Widget Function(dynamic) render;
   @override
@@ -15,7 +16,11 @@ class _QueryState extends State<QueryView> {
     future: result,
     builder: (_, snapshot) {
       if (snapshot.connectionState != ConnectionState.done)
-        return const Center(child: CircularProgressIndicator());
+        return Semantics(
+          label: 'Загрузка',
+          excludeSemantics: true,
+          child: widget.loading,
+        );
       if (snapshot.hasError)
         return Center(
           child: Column(

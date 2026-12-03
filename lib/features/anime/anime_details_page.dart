@@ -4,6 +4,7 @@ import '../../core/core_api.dart';
 import '../../shared/anime_record.dart';
 import '../../shared/widgets/anime_cover.dart';
 import '../../shared/widgets/page_header.dart';
+import '../../shared/widgets/loading_skeleton.dart';
 import '../../shared/widgets/query_view.dart';
 import '../library/collections.dart';
 import '../player/player_route.dart';
@@ -43,6 +44,7 @@ class _DetailsState extends State<AnimeDetailsPage> {
     appBar: const PageHeader('Об аниме'),
     body: QueryView(
       key: ValueKey(revision),
+      loading: const DetailsSkeleton(),
       () => widget.core('details', {'id': widget.id}),
       (data) {
         final anime = data as RecordData;

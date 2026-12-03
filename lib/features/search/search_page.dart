@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
 import '../../shared/widgets/anime_list.dart';
-import '../../shared/widgets/query_view.dart';
 
 class SearchPage extends StatefulWidget {
   const SearchPage(this.core, {super.key});
@@ -17,16 +16,12 @@ class _SearchState extends State<SearchPage> {
   Timer? debounce;
   String query = '';
   String sort = '';
-  int rating = 0, offset = 0;
+  int rating = 0;
 
   void submit(String value) {
     debounce?.cancel();
     final text = value.trim();
-    if (query != text)
-      setState(() {
-        query = text;
-        offset = 0;
-      });
+    if (query != text) setState(() => query = text);
   }
 
   Future<void> filters() async {
@@ -85,7 +80,6 @@ class _SearchState extends State<SearchPage> {
       setState(() {
         sort = selectedSort;
         rating = minimum;
-        offset = 0;
       });
   }
 
@@ -123,36 +117,15 @@ class _SearchState extends State<SearchPage> {
       ),
       if (query.isNotEmpty)
         Expanded(
-          child: QueryView(
-            key: ValueKey((query, sort, rating, offset)),
-            () => widget.core('search', {
-              'query': query,
-              'offset': offset,
-              if (sort.isNotEmpty) 'sort': sort,
-              if (rating > 0) 'min_rating': rating,
-            }),
-            (data) => Column(
-              children: [
-                Expanded(child: AnimeList(rows(data))),
-                if (offset > 0 || rows(data).length == 50)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      TextButton(
-                        onPressed: offset > 0
-                            ? () => setState(() => offset -= 50)
-                            : null,
-                        child: const Text('Назад'),
-                      ),
-                      TextButton(
-                        onPressed: rows(data).length == 50
-                            ? () => setState(() => offset += 50)
-                            : null,
-                        child: const Text('Далее'),
-                      ),
-                    ],
-                  ),
-              ],
+          child: AnimeList(
+            key: ValueKey((query, sort, rating)),
+            loadPage: (offset) async => rows(
+              await widget.core('search', {
+                'query': query,
+                'offset': offset,
+                if (sort.isNotEmpty) 'sort': sort,
+                if (rating > 0) 'min_rating': rating,
+              }),
             ),
           ),
         ),

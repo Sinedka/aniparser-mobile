@@ -1,0 +1,98 @@
+import 'dart:async';
+
+import 'package:aniparser_mobile/features/library/library_page.dart';
+import 'package:aniparser_mobile/features/search/search_page.dart';
+import 'package:aniparser_mobile/shared/widgets/loading_skeleton.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  testWidgets('Search appends near the end and retries the failed offset', (
+    t,
+  ) async {
+    final offsets = <int>[];
+    final first = Completer<List<dynamic>>();
+    final second = Completer<List<dynamic>>();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SearchPage((method, args) async {
+            expect(method, 'search');
+            expect(args['query'], 'аниме');
+            offsets.add(args['offset'] as int);
+            if (offsets.length == 1) return first.future;
+            if (offsets.length == 2) return second.future;
+            return [
+              {'anime_id': 49, 'title': 'Дубль'},
+              {'anime_id': 50, 'title': 'Последний'},
+            ];
+          }),
+        ),
+      ),
+    );
+    await t.enterText(find.byType(TextField), 'аниме');
+    await t.pump(const Duration(milliseconds: 350));
+    expect(find.byType(RowSkeleton), findsWidgets);
+    first.complete(
+      List.generate(50, (i) => {'anime_id': i, 'title': 'Тайтл $i'}),
+    );
+    await t.pumpAndSettle();
+    expect(offsets, [0]);
+    final list = find.byType(ListView);
+    final position = t
+        .state<ScrollableState>(
+          find.descendant(of: list, matching: find.byType(Scrollable)),
+        )
+        .position;
+    position.jumpTo(position.maxScrollExtent);
+    await t.pumpAndSettle();
+    expect(offsets, [0, 50]);
+    expect(find.text('Тайтл 49'), findsOneWidget);
+    expect(find.byType(RowSkeleton), findsOneWidget);
+    second.completeError(StateError('Ошибка сети'));
+    await t.pumpAndSettle();
+    expect(find.text('Тайтл 49'), findsOneWidget);
+    await t.drag(list, const Offset(0, -180));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Повторить'));
+    await t.pumpAndSettle();
+    position.jumpTo(position.maxScrollExtent);
+    await t.pumpAndSettle();
+    expect(offsets, [0, 50, 50]);
+    expect(find.text('Тайтл 49'), findsOneWidget);
+    expect(find.text('Последний'), findsOneWidget);
+    expect(find.text('Дубль'), findsNothing);
+    expect(find.byType(RowSkeleton), findsNothing);
+  });
+
+  testWidgets('Late library response cannot replace the selected collection', (
+    t,
+  ) async {
+    final history = Completer<List<dynamic>>();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LibraryPage((method, args) async {
+            expect(method, 'collection');
+            expect(args['offset'], 0);
+            if (args['collection'] == 'history') return history.future;
+            return [
+              {
+                'anime_id': 2,
+                'anime': {'title': 'Избранный тайтл'},
+              },
+            ];
+          }, 'history'),
+        ),
+      ),
+    );
+    await t.tap(find.text('Избранное'));
+    await t.pumpAndSettle();
+    history.complete([
+      {'anime_id': 1, 'title': 'Старый ответ'},
+    ]);
+    await t.pumpAndSettle();
+    expect(find.text('Избранный тайтл'), findsOneWidget);
+    expect(find.text('Старый ответ'), findsNothing);
+  });
+}

@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/core_api.dart';
 import '../../shared/anime_record.dart';
 import '../../shared/widgets/anime_list.dart';
-import '../../shared/widgets/query_view.dart';
 import 'collections.dart';
 
 class LibraryPage extends StatefulWidget {
@@ -18,7 +17,6 @@ class _LibraryState extends State<LibraryPage> {
   late String group = groups.containsKey(widget.initial)
       ? widget.initial
       : 'history';
-  int offset = 0;
   @override
   Widget build(BuildContext context) => Column(
     children: [
@@ -33,10 +31,7 @@ class _LibraryState extends State<LibraryPage> {
                 child: ChoiceChip(
                   label: Text(entry.value),
                   selected: group == entry.key,
-                  onSelected: (_) => setState(() {
-                    group = entry.key;
-                    offset = 0;
-                  }),
+                  onSelected: (_) => setState(() => group = entry.key),
                 ),
               ),
           ],
@@ -45,40 +40,14 @@ class _LibraryState extends State<LibraryPage> {
       Expanded(
         child: ValueListenableBuilder(
           valueListenable: libraryRevision,
-          builder: (_, revision, _) => QueryView(
-            key: ValueKey('$group-$offset-$revision'),
-            () => widget.core('collection', {
-              'collection': group,
-              'offset': offset,
-            }),
-            (data) => Column(
-              children: [
-                Expanded(
-                  child: AnimeList(
-                    rows(data).map(card).toList(),
-                    key: PageStorageKey('$group-$offset'),
-                  ),
-                ),
-                if (offset > 0 || rows(data).length == 50)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      TextButton(
-                        onPressed: offset > 0
-                            ? () => setState(() => offset -= 50)
-                            : null,
-                        child: const Text('Назад'),
-                      ),
-                      TextButton(
-                        onPressed: rows(data).length == 50
-                            ? () => setState(() => offset += 50)
-                            : null,
-                        child: const Text('Далее'),
-                      ),
-                    ],
-                  ),
-              ],
-            ),
+          builder: (_, revision, _) => AnimeList(
+            key: ValueKey((group, revision)),
+            loadPage: (offset) async => rows(
+              await widget.core('collection', {
+                'collection': group,
+                'offset': offset,
+              }),
+            ).map(card).toList(),
           ),
         ),
       ),
