@@ -42,11 +42,11 @@ class _LibraryState extends State<LibraryPage> {
           valueListenable: libraryRevision,
           builder: (_, revision, _) => AnimeList(
             key: ValueKey((group, revision)),
-            loadPage: (offset) async => rows(
-              await widget.core('collection', {
+            loadPage: (offset, onCached) async => rows(
+              await loadCore(widget.core, 'collection', {
                 'collection': group,
                 'offset': offset,
-              }),
+              }, (data) => onCached(rows(data).map(card).toList())),
             ).map(card).toList(),
           ),
         ),

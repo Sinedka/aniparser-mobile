@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,6 +13,7 @@ class IpcClient {
   Future<RecordData> request(
     String method, [
     RecordData args = const {},
+    Future<void> Function(RecordData)? onCached,
   ]) async {
     final socket = await Socket.connect(
       InternetAddress(endpoint, type: InternetAddressType.unix),
@@ -42,24 +44,46 @@ class IpcClient {
             (reply['feed']?['schedule'] as List?)?.isNotEmpty == true ||
             (reply['items'] as List?)?.isNotEmpty == true) {
           cached = reply;
+          await onCached?.call(reply);
         }
       }
       throw const SocketException('Ядро закрыло IPC-соединение');
+    } on IOException {
+      if (cached != null) return cached;
+      rethrow;
+    } on TimeoutException {
+      if (cached != null) return cached;
+      rethrow;
     } finally {
       // Upstream releases all subscriptions belonging to a disconnected client.
       socket.destroy();
     }
   }
 
-  Future<dynamic> call(String method, RecordData args) async {
+  Future<dynamic> call(
+    String method,
+    RecordData args, {
+    CachedResult? onCached,
+  }) async {
+    Future<dynamic> load(
+      String command,
+      RecordData params,
+      dynamic Function(RecordData) select,
+    ) async => select(
+      await request(
+        command,
+        params,
+        onCached == null ? null : (reply) async => onCached(select(reply)),
+      ),
+    );
     final animeId = {'anime_id': args['id']};
     switch (method) {
       case 'hello':
         return request('hello');
       case 'feed':
-        return (await request('subscribeFeed'))['feed']['schedule'];
+        return load('subscribeFeed', {}, (reply) => reply['feed']['schedule']);
       case 'search':
-        return (await request('subscribeSearch', {
+        return load('subscribeSearch', {
           'params': {
             'offset': args['offset'] ?? 0,
             'limit': 50,
@@ -72,21 +96,33 @@ class IpcClient {
             if (args.containsKey('min_rating'))
               'min_rating': args['min_rating'],
           },
-        }))['results'];
+        }, (reply) => reply['results']);
       case 'details':
-        final detail = (await request('subscribeAnime', animeId))['anime'];
-        if (detail == null) throw StateError('Карточка недоступна');
-        final local = await Future.wait([
+        late final local = Future.wait([
           request('isFavorite', animeId),
           request('getStatus', animeId),
           request('getAnimeSaveData', animeId),
         ]);
-        return {
-          ...detail as RecordData,
-          'favorite': local[0]['value'],
-          'status': local[1]['status'],
-          'save_data': local[2]['save_data'],
-        };
+        Future<RecordData> details(RecordData reply) async {
+          final detail = reply['anime'] as RecordData?;
+          if (detail == null) throw StateError('Карточка недоступна');
+          final values = await local;
+          return {
+            ...detail,
+            'favorite': values[0]['value'],
+            'status': values[1]['status'],
+            'save_data': values[2]['save_data'],
+          };
+        }
+        return details(
+          await request(
+            'subscribeAnime',
+            animeId,
+            onCached == null
+                ? null
+                : (reply) async => onCached(await details(reply)),
+          ),
+        );
       case 'collection':
       case 'change':
         const names = {
@@ -101,10 +137,10 @@ class IpcClient {
         if (name == null)
           throw ArgumentError.value(args['collection'], 'collection');
         if (method == 'collection') {
-          return (await request('subscribe$name', {
+          return load('subscribe$name', {
             'offset': args['offset'] ?? 0,
             'limit': 50,
-          }))['items'];
+          }, (reply) => reply['items']);
         }
         final add = args['add'] == true;
         final suffix = name == 'Favorites' ? 'Favorite' : name;

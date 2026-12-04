@@ -39,17 +39,12 @@ class PosterShelf extends StatelessWidget {
     );
     Widget items(int revision) => PagedAnimeList(
       key: ValueKey(revision),
-      loadPage: (offset) async => rows(
-        history
-            ? await core('collection', {
-                'collection': 'history',
-                'offset': offset,
-              })
-            : await core('search', {
-                'status': 'ongoing',
-                'sort': 'views',
-                'offset': offset,
-              }),
+      loadPage: (offset, onCached) async => rows(
+        await loadCore(core, history ? 'collection' : 'search', {
+          'offset': offset,
+          if (history) 'collection': 'history',
+          if (!history) ...{'status': 'ongoing', 'sort': 'views'},
+        }, (data) => onCached(rows(data))),
       ),
       buildItem: (item) => _PosterCard(card(item)),
       placeholder: const PosterSkeleton(),

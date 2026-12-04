@@ -23,7 +23,7 @@ class SchedulePage extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: const PageHeader('Расписание'),
     body: QueryView(
-      () => core('feed', {}),
+      (onCached) => loadCore(core, 'feed', {}, onCached),
       (data) {
         int sortTime(RecordData r) {
           final t = r['episodes']?['next_date'] as int?;

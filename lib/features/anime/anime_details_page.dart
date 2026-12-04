@@ -43,9 +43,11 @@ class _DetailsState extends State<AnimeDetailsPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: const PageHeader('Об аниме'),
     body: QueryView(
-      key: ValueKey(revision),
+      key: ValueKey(widget.id),
+      revision: revision,
       loading: const DetailsSkeleton(),
-      () => widget.core('details', {'id': widget.id}),
+      (onCached) =>
+          loadCore(widget.core, 'details', {'id': widget.id}, onCached),
       (data) {
         final anime = data as RecordData;
         const statuses = {

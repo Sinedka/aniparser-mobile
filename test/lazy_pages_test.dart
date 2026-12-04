@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:aniparser_mobile/core/core_api.dart';
 import 'package:aniparser_mobile/features/library/library_page.dart';
 import 'package:aniparser_mobile/features/search/search_page.dart';
 import 'package:aniparser_mobile/shared/widgets/loading_skeleton.dart';
@@ -7,6 +8,39 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('Library shows cached rows while refreshing and replaces them', (
+    t,
+  ) async {
+    final fresh = Completer<List<dynamic>>();
+    final offsets = <int>[];
+    Future<dynamic> core(
+      String method,
+      RecordData args, {
+      CachedResult? onCached,
+    }) async {
+      expect(method, 'collection');
+      offsets.add(args['offset'] as int);
+      onCached!(List.generate(50, (i) => {'anime_id': i, 'title': 'Кеш $i'}));
+      return fresh.future;
+    }
+
+    await t.pumpWidget(
+      MaterialApp(home: Scaffold(body: LibraryPage(core, 'history'))),
+    );
+    await t.pump();
+    expect(find.text('Кеш 0'), findsOneWidget);
+    expect(offsets, [0]);
+
+    fresh.complete([
+      {'anime_id': 0, 'title': 'Обновлённый тайтл'},
+    ]);
+    await t.pumpAndSettle();
+    expect(find.text('Кеш 0'), findsNothing);
+    expect(find.text('Обновлённый тайтл'), findsOneWidget);
+    expect(find.byType(RowSkeleton), findsNothing);
+    expect(offsets, [0]);
+  });
+
   testWidgets('Search appends near the end and retries the failed offset', (
     t,
   ) async {

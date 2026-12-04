@@ -5,6 +5,11 @@ import '../../core/core_api.dart';
 // The native search and collection commands both return up to 50 records.
 const _pageSize = 50;
 
+typedef LoadAnimePage = Future<List<RecordData>> Function(
+  int offset,
+  void Function(List<RecordData>) onCached,
+);
+
 class PagedAnimeList extends StatefulWidget {
   const PagedAnimeList({
     super.key,
@@ -15,7 +20,7 @@ class PagedAnimeList extends StatefulWidget {
     required this.empty,
   });
 
-  final Future<List<RecordData>> Function(int offset) loadPage;
+  final LoadAnimePage loadPage;
   final Widget Function(RecordData item) buildItem;
   final Widget Function(int itemCount, IndexedWidgetBuilder builder) buildList;
   final Widget placeholder, empty;
@@ -27,6 +32,7 @@ class PagedAnimeList extends StatefulWidget {
 class _PagedAnimeListState extends State<PagedAnimeList> {
   final items = <RecordData>[];
   final seenIds = <int>{};
+  List<RecordData> preview = [];
   int offset = 0;
   bool loading = false, hasMore = true;
   Object? error;
@@ -40,13 +46,26 @@ class _PagedAnimeListState extends State<PagedAnimeList> {
   Future<void> loadNext() async {
     if (loading || !hasMore) return;
     loading = true;
+    List<RecordData> newItems(List<RecordData> page) {
+      final ids = {...seenIds};
+      return [
+        for (final item in page)
+          if (item['anime_id'] is! int || ids.add(item['anime_id'] as int))
+            item,
+      ];
+    }
+
     try {
-      final page = await widget.loadPage(offset);
+      final page = await widget.loadPage(offset, (cached) {
+        if (mounted) setState(() => preview = newItems(cached));
+      });
       if (!mounted) return;
       setState(() {
-        for (final item in page) {
+        preview = [];
+        for (final item in newItems(page)) {
           final id = item['anime_id'];
-          if (id is! int || seenIds.add(id)) items.add(item);
+          if (id is int) seenIds.add(id);
+          items.add(item);
         }
         offset += page.length;
         hasMore = page.length == _pageSize;
@@ -60,10 +79,12 @@ class _PagedAnimeListState extends State<PagedAnimeList> {
 
   @override
   Widget build(BuildContext context) {
-    if (items.isEmpty && !hasMore) return widget.empty;
-    final tailCount = !hasMore ? 0 : (items.isEmpty && error == null ? 6 : 1);
-    return widget.buildList(items.length + tailCount, (_, index) {
+    final count = items.length + preview.length;
+    if (count == 0 && !hasMore) return widget.empty;
+    final tailCount = !hasMore ? 0 : (count == 0 && error == null ? 6 : 1);
+    return widget.buildList(count + tailCount, (_, index) {
       if (index < items.length) return widget.buildItem(items[index]);
+      if (index < count) return widget.buildItem(preview[index - items.length]);
       if (error != null) {
         return Center(
           child: Column(
@@ -87,14 +108,14 @@ class _PagedAnimeListState extends State<PagedAnimeList> {
         );
       }
       // A lazy list builds this trailing item only near its visible range.
-      if (!loading && index == items.length) {
+      if (!loading && index == count) {
         final requestedOffset = offset;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && offset == requestedOffset && error == null) loadNext();
         });
       }
       return Semantics(
-        label: index == items.length ? 'Загрузка' : null,
+        label: index == count ? 'Загрузка' : null,
         excludeSemantics: true,
         child: widget.placeholder,
       );

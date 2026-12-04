@@ -119,13 +119,13 @@ class _SearchState extends State<SearchPage> {
         Expanded(
           child: AnimeList(
             key: ValueKey((query, sort, rating)),
-            loadPage: (offset) async => rows(
-              await widget.core('search', {
+            loadPage: (offset, onCached) async => rows(
+              await loadCore(widget.core, 'search', {
                 'query': query,
                 'offset': offset,
                 if (sort.isNotEmpty) 'sort': sort,
                 if (rating > 0) 'min_rating': rating,
-              }),
+              }, (data) => onCached(rows(data))),
             ),
           ),
         ),

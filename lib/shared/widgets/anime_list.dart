@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/core_api.dart';
 import '../anime_record.dart';
 import 'anime_cover.dart';
 import 'loading_skeleton.dart';
@@ -8,7 +7,7 @@ import 'paged_anime_list.dart';
 
 class AnimeList extends StatelessWidget {
   const AnimeList({super.key, required this.loadPage});
-  final Future<List<RecordData>> Function(int offset) loadPage;
+  final LoadAnimePage loadPage;
 
   @override
   Widget build(BuildContext context) => PagedAnimeList(
