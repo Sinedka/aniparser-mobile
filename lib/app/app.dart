@@ -19,15 +19,17 @@ class AniParser extends StatelessWidget {
     theme: appTheme,
     onGenerateRoute: (settings) {
       final uri = Uri.parse(settings.name ?? '/');
+      final animeId = uri.pathSegments.firstOrNull == 'anime'
+          ? int.tryParse(uri.pathSegments.last)
+          : null;
       return MaterialPageRoute<void>(
         settings: settings,
+        // Let arriving card data replace the skeleton during the transition.
+        allowSnapshotting: animeId == null,
         builder: (_) {
           if (uri.path == '/schedule') return SchedulePage(core);
           if (uri.path == '/settings') return const SettingsPage();
-          if (uri.pathSegments.firstOrNull == 'anime') {
-            final id = int.tryParse(uri.pathSegments.last);
-            if (id != null) return AnimeDetailsPage(core, id);
-          }
+          if (animeId != null) return AnimeDetailsPage(core, animeId);
           return AppShell(
             core,
             initialTab:

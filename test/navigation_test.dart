@@ -1,8 +1,36 @@
+import 'dart:async';
+
 import 'package:aniparser_mobile/app/app.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Anime details update during the opening transition', (t) async {
+    final details = Completer<Map<String, dynamic>>();
+    await t.pumpWidget(
+      AniParser(
+        core: (method, args) async {
+          if (method == 'details') return details.future;
+          if (method == 'search')
+            return [
+              {'anime_id': 7, 'title': 'Тайтл'},
+            ];
+          return [];
+        },
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Тайтл'));
+    await t.pump();
+    details.complete({'anime_id': 7, 'title': 'Карточка', 'players': []});
+    await t.pump(const Duration(milliseconds: 50));
+    await t.pump();
+    final route = ModalRoute.of(t.element(find.text('Карточка')))!;
+    expect(route.animation!.status, AnimationStatus.forward);
+    expect(route.allowSnapshotting, isFalse);
+    await t.pumpAndSettle();
+  });
+
   testWidgets('Home shelves navigate and retain horizontal scroll', (t) async {
     final items = List.generate(
       16,

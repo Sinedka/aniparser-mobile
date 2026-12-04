@@ -106,6 +106,8 @@ class IpcClient {
         Future<RecordData> details(RecordData reply) async {
           final detail = reply['anime'] as RecordData?;
           if (detail == null) throw StateError('Карточка недоступна');
+          if (detail.containsKey('favorite')) return detail;
+          // Earlier standalone v3 servers ignore include_user_state.
           final values = await local;
           return {
             ...detail,
@@ -117,7 +119,7 @@ class IpcClient {
         return details(
           await request(
             'subscribeAnime',
-            animeId,
+            {...animeId, 'include_user_state': true},
             onCached == null
                 ? null
                 : (reply) async => onCached(await details(reply)),
