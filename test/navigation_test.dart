@@ -74,12 +74,61 @@ void main() {
     await t.tap(find.text('Аккаунт'));
     await t.pumpAndSettle();
     expect(find.text('В процессе'), findsOneWidget);
+    await t.tap(find.text('Главная'));
+    await t.pumpAndSettle();
     await t.tap(find.byIcon(Icons.menu));
     await t.pumpAndSettle();
     await t.tap(find.text('Настройки'));
     await t.pumpAndSettle();
     expect(find.text('О приложении'), findsOneWidget);
   });
+
+  testWidgets('AniParser header scrolls with the feed and stays on its tab', (
+    t,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(400, 420));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(
+      AniParser(
+        core: (method, args) async => [
+          {'anime_id': 7, 'title': 'Тайтл'},
+        ],
+      ),
+    );
+    await t.pumpAndSettle();
+
+    final title = find.text('AniParser').hitTestable();
+    final menu = find.byIcon(Icons.menu).hitTestable();
+    expect(title, findsOneWidget);
+    expect(menu, findsOneWidget);
+    expect(
+      t
+          .widget<SliverAppBar>(find.byType(SliverAppBar))
+          .forceMaterialTransparency,
+      isTrue,
+    );
+
+    await t.drag(find.text('Продолжить просмотр'), const Offset(0, -180));
+    await t.pumpAndSettle();
+    expect(title, findsNothing);
+    expect(menu, findsNothing);
+
+    await t.drag(
+      find.byKey(const PageStorageKey('home')),
+      const Offset(0, 360),
+    );
+    await t.pumpAndSettle();
+    expect(title, findsOneWidget);
+    expect(menu, findsOneWidget);
+
+    for (final tab in ['Поиск', 'Моё', 'Аккаунт']) {
+      await t.tap(find.text(tab));
+      await t.pumpAndSettle();
+      expect(title, findsNothing);
+      expect(menu, findsNothing);
+    }
+  });
+
   testWidgets('Search debounces text and applies core filters', (t) async {
     final requests = <Map<String, dynamic>>[];
     await t.pumpWidget(

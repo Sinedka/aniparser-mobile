@@ -51,7 +51,6 @@ class _ShellState extends State<AppShell> {
           setState(() => tab = tabHistory.removeLast());
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('AniParser')),
         drawer: Drawer(
           child: SafeArea(
             child: ListTile(
@@ -64,12 +63,15 @@ class _ShellState extends State<AppShell> {
             ),
           ),
         ),
-        body: IndexedStack(
-          index: tab,
-          children: [
-            for (int i = 0; i < pages.length; i++)
-              visited.contains(i) ? pages[i] : const SizedBox(),
-          ],
+        body: SafeArea(
+          bottom: false,
+          child: IndexedStack(
+            index: tab,
+            children: [
+              for (int i = 0; i < pages.length; i++)
+                visited.contains(i) ? pages[i] : const SizedBox(),
+            ],
+          ),
         ),
         bottomNavigationBar: NavigationBar(
           selectedIndex: tab,

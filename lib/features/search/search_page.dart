@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
 import '../../shared/widgets/anime_list.dart';
+import '../../shared/widgets/anime_summary_card.dart';
 
 class SearchPage extends StatefulWidget {
   const SearchPage(this.core, {super.key});
@@ -119,6 +120,11 @@ class _SearchState extends State<SearchPage> {
         Expanded(
           child: AnimeList(
             key: ValueKey((query, sort, rating)),
+            buildItem: (item) => AnimeSummaryCard(
+              item,
+              onTap: () =>
+                  Navigator.pushNamed(context, '/anime/${item['anime_id']}'),
+            ),
             loadPage: (offset, onCached) async => rows(
               await loadCore(widget.core, 'search', {
                 'query': query,

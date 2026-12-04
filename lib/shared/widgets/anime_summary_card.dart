@@ -1,0 +1,148 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/core_api.dart';
+import '../anime_record.dart';
+import 'anime_cover.dart';
+
+class AnimeSummaryCard extends StatelessWidget {
+  const AnimeSummaryCard(this.item, {super.key, required this.onTap});
+
+  final RecordData item;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final type = item['type']?['name'] as String?;
+    final year = item['year'] as int?;
+    final status = item['anime_status']?['title'] as String?;
+    final metadata = [
+      if (type != null && type.isNotEmpty) type,
+      if (year != null && year > 0) '$year',
+      if (status != null && status.isNotEmpty) status,
+    ].join(' · ');
+    final rating = item['rating']?['average'] as num? ?? 0;
+    final views = item['views'] as int? ?? 0;
+    final showMetrics = rating > 0 || views > 0;
+    const posterWidth = 92.0;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Material(
+        color: theme.cardColor,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(width: posterWidth, child: AnimeCover(item)),
+                Expanded(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: posterWidth * 7 / 5,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                titleOf(item),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              if (metadata.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  metadata,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          if (showMetrics)
+                            Column(
+                              children: [
+                                const Divider(height: 16),
+                                Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: Wrap(
+                                    spacing: 12,
+                                    runSpacing: 4,
+                                    alignment: WrapAlignment.end,
+                                    children: [
+                                      if (rating > 0)
+                                        _Metric(
+                                          icon: Icons.star_rounded,
+                                          value: rating.toStringAsFixed(2),
+                                          label: 'Рейтинг',
+                                          color: colors.primary,
+                                        ),
+                                      if (views > 0)
+                                        _Metric(
+                                          icon: Icons.visibility_outlined,
+                                          value: '$views',
+                                          label: 'Просмотры',
+                                          color: colors.onSurfaceVariant,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Metric extends StatelessWidget {
+  const _Metric({
+    required this.icon,
+    required this.value,
+    required this.label,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String value, label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: '$label, $value',
+    excludeSemantics: true,
+    child: Text.rich(
+      TextSpan(
+        children: [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Icon(icon, size: 16, color: color),
+          ),
+          TextSpan(text: ' $value'),
+        ],
+      ),
+      style: Theme.of(context).textTheme.labelLarge?.copyWith(color: color),
+    ),
+  );
+}

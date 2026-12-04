@@ -2,13 +2,16 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
+import 'playback_sources.dart';
 import 'player_page.dart';
 
 Future<void> openPlayer(
   BuildContext context,
   CoreCall core,
-  RecordData anime,
-) async {
+  RecordData anime, {
+  List<RecordData>? availableSources,
+  PlaybackSelection? selection,
+}) async {
   try {
     await SystemChrome.setPreferredOrientations([
       DeviceOrientation.landscapeLeft,
@@ -20,7 +23,12 @@ Future<void> openPlayer(
         context,
         MaterialPageRoute(
           settings: RouteSettings(name: '/watch/${anime['anime_id']}'),
-          builder: (_) => PlayerPage(core, anime),
+          builder: (_) => PlayerPage(
+            core,
+            anime,
+            availableSources: availableSources,
+            selection: selection,
+          ),
         ),
       );
   } finally {

@@ -7,18 +7,27 @@ import '../../core/core_api.dart';
 import '../library/collections.dart';
 import 'episode_controls.dart';
 import 'opening_clock.dart';
+import 'playback_sources.dart';
 import 'player_timeline.dart';
 
 class PlayerPage extends StatefulWidget {
-  const PlayerPage(this.core, this.anime, {super.key});
+  const PlayerPage(
+    this.core,
+    this.anime, {
+    super.key,
+    this.availableSources,
+    this.selection,
+  });
   final CoreCall core;
   final RecordData anime;
+  final List<RecordData>? availableSources;
+  final PlaybackSelection? selection;
   @override
   State<PlayerPage> createState() => _PlayerState();
 }
 
 class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
-  late final sources = List<RecordData>.of(rows(widget.anime['players']));
+  late final sources = widget.availableSources ?? playbackSources(widget.anime);
   int source = 0, dub = 0, episode = 0, quality = 0, version = 0;
   double speed = 1;
   bool controls = true, foreground = true, leaving = false;
@@ -53,27 +62,19 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 
   Future<void> prepare() async {
-    final alias = widget.anime['remote_ids']?['anilibria_alias'];
-    if (alias is String && alias.isNotEmpty) {
-      sources.add({
-        'name': 'AniLibria',
-        'dubbers': [
-          {'name': 'AniLibria', 'episodes': <RecordData>[]},
-        ],
-      });
+    if (widget.availableSources == null && hasAnilibria(widget.anime)) {
+      sources.add(anilibriaSource([]));
     }
     if (sources.isEmpty) {
       setState(() => error = 'Нет доступных источников');
       return;
     }
-    source = matching(sources, 'name', saved?['player']);
-    dub = matching(dubbers, 'name', saved?['dubber']);
+    final selection = widget.selection;
+    source =
+        selection?.source ?? playbackIndex(sources, 'name', saved?['player']);
+    dub = selection?.dub ?? playbackIndex(dubbers, 'name', saved?['dubber']);
+    episode = selection?.episode ?? 0;
     await load(resumeSaved: true);
-  }
-
-  int matching(List<RecordData> list, String field, dynamic value) {
-    final i = list.indexWhere((r) => r[field] == value);
-    return i < 0 ? 0 : i;
   }
 
   Future<void> save() {
@@ -122,23 +123,20 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       hud = false;
     });
     try {
-      if (episodes.isEmpty && sources[source]['name'] == 'AniLibria') {
-        final data = await widget.core('anilibria', {'id': id});
+      if (episodes.isEmpty && sources[source]['name'] == anilibriaName) {
+        final available = await loadAnilibriaEpisodes(widget.core, id);
         if (!alive()) return;
-        dubbers[dub]['episodes'] = [
-          for (final ep in rows(data['episodes']))
-            if (rows(ep['qualities']).isNotEmpty && ep['ordinal'] != null)
-              {...ep, 'number': '${ep['ordinal']}'},
-        ];
+        dubbers[dub]['episodes'] = available;
       }
       if (episodes.isEmpty) throw StateError('Серии не найдены');
       if (matchEpisode != null)
-        episode = matching(episodes, 'number', matchEpisode);
+        episode = playbackIndex(episodes, 'number', matchEpisode);
       if (!qualityOnly) position = sessionPositions[streamKey] ?? Duration.zero;
       if (resumeSaved &&
           saved?['player'] == sources[source]['name'] &&
           saved?['dubber'] == dubbers[dub]['name']) {
-        episode = matching(episodes, 'number', saved?['episode']);
+        if (widget.selection == null)
+          episode = playbackIndex(episodes, 'number', saved?['episode']);
         if (current['number'] == saved?['episode'])
           position = Duration(seconds: saved?['time'] ?? 0);
       }

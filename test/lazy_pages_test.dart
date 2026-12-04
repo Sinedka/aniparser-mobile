@@ -99,6 +99,51 @@ void main() {
     expect(find.byType(RowSkeleton), findsNothing);
   });
 
+  testWidgets('Search cards show release details and open the anime', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      MaterialApp(
+        routes: {
+          '/anime/7': (_) => const Scaffold(body: Text('Карточка аниме')),
+        },
+        home: Scaffold(
+          body: SearchPage(
+            (_, _) async => [
+              {
+                'anime_id': 7,
+                'title': 'Тайтл',
+                'type': {'name': 'Сериал'},
+                'year': 2024,
+                'anime_status': {'title': 'Онгоинг'},
+                'rating': {'average': 8.56},
+                'views': 401000,
+              },
+              {
+                'anime_id': 8,
+                'title': 'Фильм',
+                'type': {'name': 'Полнометражка'},
+                'year': 2020,
+                'anime_status': {'title': 'Вышел'},
+              },
+            ],
+          ),
+        ),
+      ),
+    );
+    await t.enterText(find.byType(TextField), 'аниме');
+    await t.pump(const Duration(milliseconds: 350));
+    await t.pumpAndSettle();
+
+    expect(find.text('Сериал · 2024 · Онгоинг'), findsOneWidget);
+    expect(find.text('Полнометражка · 2020 · Вышел'), findsOneWidget);
+    expect(find.textContaining('8.56', findRichText: true), findsOneWidget);
+    expect(find.textContaining('401000', findRichText: true), findsOneWidget);
+    await t.tap(find.text('Тайтл'));
+    await t.pumpAndSettle();
+    expect(find.text('Карточка аниме'), findsOneWidget);
+  });
+
   testWidgets('Late library response cannot replace the selected collection', (
     t,
   ) async {
