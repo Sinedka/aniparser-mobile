@@ -5,11 +5,21 @@ import '../../shared/widgets/page_header.dart';
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
   @override
-  Widget build(BuildContext context) => const Scaffold(
-    appBar: PageHeader('Настройки'),
-    body: ListTile(
-      title: Text('О приложении'),
-      subtitle: Text('AniParser Mobile'),
+  Widget build(BuildContext context) => Scaffold(
+    appBar: const PageHeader('Настройки'),
+    body: ListView(
+      children: [
+        ListTile(
+          leading: const Icon(Icons.play_circle_outline),
+          title: const Text('Настройки плеера'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.pushNamed(context, '/settings/player'),
+        ),
+        const ListTile(
+          title: Text('О приложении'),
+          subtitle: Text('AniParser Mobile'),
+        ),
+      ],
     ),
   );
 }

@@ -4,6 +4,7 @@ import '../core/core_api.dart';
 import '../core/ipc_core.dart';
 import '../features/anime/anime_details_page.dart';
 import '../features/schedule/schedule_page.dart';
+import '../features/settings/player_settings_page.dart';
 import '../features/settings/settings_page.dart';
 import 'app_shell.dart';
 import 'theme.dart';
@@ -29,6 +30,7 @@ class AniParser extends StatelessWidget {
         builder: (_) {
           if (uri.path == '/schedule') return SchedulePage(core);
           if (uri.path == '/settings') return const SettingsPage();
+          if (uri.path == '/settings/player') return PlayerSettingsPage(core);
           if (animeId != null) return AnimeDetailsPage(core, animeId);
           return AppShell(
             core,

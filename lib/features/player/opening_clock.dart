@@ -1,6 +1,8 @@
 import 'package:video_player/video_player.dart';
 
 class OpeningClock {
+  static const countdown = Duration(seconds: 5);
+
   OpeningClock.from(dynamic data, {Stopwatch? stopwatch})
     : elapsed = stopwatch ?? Stopwatch() {
     final startSeconds = double.tryParse('${data?['time']}');
@@ -19,15 +21,27 @@ class OpeningClock {
   bool dismissed = false;
   bool shown = false;
   final Stopwatch elapsed;
-  bool get expired => elapsed.isRunning && remaining == 0 && !dismissed;
+  bool get expired =>
+      elapsed.isRunning && timeLeft == Duration.zero && !dismissed;
+
+  Duration get timeLeft {
+    final left = countdown - elapsed.elapsed;
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  double get progress => 1 - timeLeft.inMicroseconds / countdown.inMicroseconds;
+
   Duration? takeTarget() {
     if (dismissed || !shown) return null;
     cancel();
     return end;
   }
 
-  int get remaining => (5 - elapsed.elapsed.inSeconds).clamp(0, 5);
-  bool update(VideoPlayerValue value, bool foreground) {
+  bool update(
+    VideoPlayerValue value,
+    bool foreground, {
+    bool automatic = true,
+  }) {
     final inside =
         !dismissed &&
         start != null &&
@@ -36,16 +50,17 @@ class OpeningClock {
         end! <= value.duration;
     if (!inside && shown) cancel();
     if (value.hasError) cancel();
-    if (inside &&
+    final canShow =
+        inside &&
         foreground &&
         value.isPlaying &&
         !value.isBuffering &&
-        !dismissed) {
-      shown = true;
+        !dismissed;
+    if (canShow) shown = true;
+    if (canShow && automatic) {
       elapsed.start();
     } else {
       elapsed.stop();
-      if (!inside) elapsed.reset();
     }
     return inside && shown && !dismissed;
   }

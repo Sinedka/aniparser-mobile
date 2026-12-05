@@ -1,24 +1,38 @@
 package ru.aniparser.aniparser_mobile
 
+import android.app.PictureInPictureParams
+import android.app.PictureInPictureUiState
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.PowerManager
 import android.os.RemoteException
+import android.util.Rational
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
     private val waiting = mutableListOf<MethodChannel.Result>()
     private var bound = false
     private var ready = false
     private lateinit var channel: MethodChannel
+    private var pipChannel: MethodChannel? = null
+    private var playerSettingsChannel: MethodChannel? = null
+    private var pipAspectRatio: Rational? = null
+    private val supportsPip by lazy {
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    }
     private var serviceBinder: IBinder? = null
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -62,6 +76,36 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val playerSettings = getSharedPreferences("aniparser_player", Context.MODE_PRIVATE)
+        playerSettingsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/player_settings")
+        playerSettingsChannel?.setMethodCallHandler { call, result ->
+            if (call.method != "get") {
+                result.notImplemented()
+            } else {
+                val legacySettings = playerSettings.all
+                result.success(buildMap {
+                    legacySettings["auto_next"]?.let { put("autoNext", it) }
+                    legacySettings["opening_skip"]?.let { put("opening", it) }
+                    legacySettings["double_tap_seek_seconds"]?.let { put("seekSeconds", it) }
+                }.takeIf { it.isNotEmpty() })
+            }
+        }
+        pipChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/player_pip")
+        pipChannel?.setMethodCallHandler { call, result ->
+            if (call.method != "setAspectRatio") {
+                result.notImplemented()
+            } else {
+                val ratio = call.arguments as? Double
+                pipAspectRatio = ratio?.let {
+                    // Android accepts ratios from 1:2.39 through 2.39:1.
+                    Rational((it * 10_000).roundToInt().coerceIn(4185, 23_900), 10_000)
+                }
+                if (supportsPip && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setPictureInPictureParams(pipParams())
+                }
+                result.success(null)
+            }
+        }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/ipc")
         channel.setMethodCallHandler { call, result ->
             if (call.method != "endpoint") {
@@ -78,7 +122,42 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun pipParams(): PictureInPictureParams {
+        val params = PictureInPictureParams.Builder()
+        pipAspectRatio?.let { params.setAspectRatio(it) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            params.setAutoEnterEnabled(pipAspectRatio != null)
+        }
+        return params.build()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && supportsPip &&
+            pipAspectRatio != null && !isInPictureInPictureMode &&
+            getSystemService(PowerManager::class.java).isInteractive
+        ) {
+            enterPictureInPictureMode(pipParams())
+        }
+    }
+
+    override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
+        super.onPictureInPictureUiStateChanged(pipState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && pipState.isTransitioningToPip) {
+            pipChannel?.invokeMethod("modeChanged", true)
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(inPip, newConfig)
+        pipChannel?.invokeMethod("modeChanged", inPip)
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        playerSettingsChannel?.setMethodCallHandler(null)
+        playerSettingsChannel = null
+        pipChannel?.setMethodCallHandler(null)
+        pipChannel = null
         channel.setMethodCallHandler(null)
         disconnect()
         super.cleanUpFlutterEngine(flutterEngine)
