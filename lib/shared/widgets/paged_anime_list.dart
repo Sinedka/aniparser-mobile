@@ -5,7 +5,17 @@ import '../../core/core_api.dart';
 // The native search and collection commands both return up to 50 records.
 const _pageSize = 50;
 
-typedef LoadAnimePage = Future<List<RecordData>> Function(
+class AnimePage {
+  const AnimePage(this.items, this.nextOffset);
+
+  AnimePage.fromRows(List<RecordData> items, int offset)
+    : this(items, items.length == _pageSize ? offset + items.length : null);
+
+  final List<RecordData> items;
+  final int? nextOffset;
+}
+
+typedef LoadAnimePage = Future<AnimePage> Function(
   int offset,
   void Function(List<RecordData>) onCached,
 );
@@ -62,13 +72,14 @@ class _PagedAnimeListState extends State<PagedAnimeList> {
       if (!mounted) return;
       setState(() {
         preview = [];
-        for (final item in newItems(page)) {
+        for (final item in newItems(page.items)) {
           final id = item['anime_id'];
           if (id is int) seenIds.add(id);
           items.add(item);
         }
-        offset += page.length;
-        hasMore = page.length == _pageSize;
+        final next = page.nextOffset;
+        hasMore = next != null && next > offset;
+        offset = next ?? offset;
       });
     } catch (failure) {
       if (mounted) setState(() => error = failure);

@@ -129,13 +129,19 @@ void main() {
     }
   });
 
-  testWidgets('Search debounces text and applies core filters', (t) async {
+  testWidgets('Catalog loads on entry and searches on submit', (t) async {
     final requests = <Map<String, dynamic>>[];
     await t.pumpWidget(
       AniParser(
         core: (method, args) async {
-          if (method == 'search' && args.containsKey('query'))
+          if (method == 'search' && args.containsKey('query')) {
             requests.add(args);
+            if (args['query'] == '') {
+              return [
+                {'anime_id': 9, 'title': 'Из каталога'},
+              ];
+            }
+          }
           return [];
         },
       ),
@@ -143,20 +149,48 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Поиск'));
     await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField), 'нар');
-    await t.pump(const Duration(milliseconds: 100));
-    await t.enterText(find.byType(TextField), 'наруто');
-    await t.pump(const Duration(milliseconds: 349));
-    expect(requests, isEmpty);
-    await t.pump(const Duration(milliseconds: 1));
+    expect(requests, [
+      {'query': '', 'offset': 0},
+    ]);
+    expect(find.text('Из каталога'), findsOneWidget);
+    await t.enterText(find.byType(TextField), 'на');
+    await t.testTextInput.receiveAction(TextInputAction.search);
     await t.pumpAndSettle();
-    expect(requests.single['query'], 'наруто');
+    expect(find.text('Нужно минимум 3 символа'), findsOneWidget);
+    expect(requests, hasLength(1));
+    await t.enterText(find.byType(TextField), 'наруто');
+    await t.pump(const Duration(seconds: 1));
+    expect(requests, hasLength(1));
+    expect(find.text('Нужно минимум 3 символа'), findsNothing);
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    expect(requests.last['query'], 'наруто');
     await t.tap(find.byTooltip('Фильтры'));
     await t.pumpAndSettle();
     await t.tap(find.text('Год'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilterChip, 'Сериал'));
     await t.tap(find.text('Применить'));
     await t.pumpAndSettle();
-    expect(requests.last, {'query': 'наруто', 'offset': 0, 'sort': 'year'});
+    expect(requests.last, {
+      'query': 'наруто',
+      'offset': 0,
+      'sort': 'year',
+      'types': ['tv'],
+    });
+
+    await t.tap(find.byTooltip('Фильтры'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Сбросить'));
+    await t.tap(find.text('Применить'));
+    await t.pumpAndSettle();
+    expect(requests.last, {'query': 'наруто', 'offset': 0});
+
+    await t.enterText(find.byType(TextField), '');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    expect(requests.last, {'query': '', 'offset': 0});
+    expect(find.text('Из каталога'), findsOneWidget);
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
     expect(find.text('Онгоинги'), findsOneWidget);

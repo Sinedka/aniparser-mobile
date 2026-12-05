@@ -41,6 +41,7 @@ class IpcClient {
         // An initial empty search/feed is also sent on a cold cache miss.
         if (reply['anime'] != null ||
             (reply['results'] as List?)?.isNotEmpty == true ||
+            reply['next_offset'] != null ||
             (reply['feed']?['schedule'] as List?)?.isNotEmpty == true ||
             (reply['items'] as List?)?.isNotEmpty == true) {
           cached = reply;
@@ -83,20 +84,32 @@ class IpcClient {
       case 'feed':
         return load('subscribeFeed', {}, (reply) => reply['feed']['schedule']);
       case 'search':
+      case 'searchPage':
         return load('subscribeSearch', {
           'params': {
             'offset': args['offset'] ?? 0,
             'limit': 50,
-            if (args.containsKey('query')) 'q': args['query'],
-            if (args.containsKey('status')) 'status': [args['status']],
+            if (args['query'] case final String query when query.isNotEmpty)
+              'q': query,
+            if (args['status'] case final String status) 'status': [status],
+            if (args['status'] case final List<String> statuses)
+              'status': statuses,
             if (args.containsKey('sort')) ...{
               'sort': args['sort'],
-              'sort_forward': args['sort'] == 'title',
+              'sort_forward': args['sort_forward'] ?? (args['sort'] == 'title'),
             },
-            if (args.containsKey('min_rating'))
-              'min_rating': args['min_rating'],
+            for (final filter in [
+              'types',
+              'season',
+              'genres',
+              'min_rating',
+              'max_rating',
+              'to_year',
+              'exclude_collections',
+            ])
+              if (args.containsKey(filter)) filter: args[filter],
           },
-        }, (reply) => reply['results']);
+        }, (reply) => method == 'searchPage' ? reply : reply['results']);
       case 'details':
         late final local = Future.wait([
           request('isFavorite', animeId),

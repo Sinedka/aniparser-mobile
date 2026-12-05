@@ -125,13 +125,8 @@ class _DetailsState extends State<AnimeDetailsPage> {
   }
 
   Widget overview(RecordData anime, {required bool canPlay}) {
-    const statuses = {
-      1: 'planned',
-      2: 'watching',
-      3: 'completed',
-      5: 'dropped',
-    };
-    final active = statuses[anime['status']];
+    final status = _WatchStatus.fromCode(anime['status']);
+    final favorite = anime['favorite'] == true;
     final metadata = [
       anime['type']?['name'],
       if ((anime['year'] ?? 0) > 0) anime['year'],
@@ -147,14 +142,28 @@ class _DetailsState extends State<AnimeDetailsPage> {
       key: const PageStorageKey('anime-overview'),
       padding: const EdgeInsets.all(16),
       children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: SizedBox(width: 140, child: AnimeCover(anime)),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(width: 140, child: AnimeCover(anime)),
+            if (metadata.isNotEmpty || genres.isNotEmpty) ...[
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (metadata.isNotEmpty) Text(metadata),
+                    if (metadata.isNotEmpty && genres.isNotEmpty)
+                      const SizedBox(height: 8),
+                    if (genres.isNotEmpty) Text(genres),
+                  ],
+                ),
+              ),
+            ],
+          ],
         ),
         const SizedBox(height: 12),
         Text(titleOf(anime), style: Theme.of(context).textTheme.headlineSmall),
-        if (metadata.isNotEmpty) Text(metadata),
-        if (genres.isNotEmpty) Text(genres),
         FilledButton.icon(
           icon: const Icon(Icons.play_arrow),
           label: Text(
@@ -167,20 +176,30 @@ class _DetailsState extends State<AnimeDetailsPage> {
                 }
               : null,
         ),
-        FilterChip(
-          label: const Text('Избранное'),
-          selected: anime['favorite'] == true,
-          onSelected: busy ? null : (v) => change('favorites', v),
-        ),
-        Wrap(
-          spacing: 6,
+        const SizedBox(height: 8),
+        Row(
           children: [
-            for (final group in statuses.values)
-              ChoiceChip(
-                label: Text(groups[group]!),
-                selected: active == group,
-                onSelected: busy ? null : (v) => change(group, v),
+            Expanded(
+              child: _WatchStatusSelect(
+                status: status,
+                onChanged: busy
+                    ? null
+                    : (value) {
+                        if (value == null || value == status) return;
+                        final collection = value.collection;
+                        if (collection != null) {
+                          change(collection, true);
+                        } else if (status.collection case final active?) {
+                          change(active, false);
+                        }
+                      },
               ),
+            ),
+            const SizedBox(width: 8),
+            _FavoriteButton(
+              selected: favorite,
+              onPressed: busy ? null : () => change('favorites', !favorite),
+            ),
           ],
         ),
         const SizedBox(height: 12),
@@ -188,4 +207,101 @@ class _DetailsState extends State<AnimeDetailsPage> {
       ],
     );
   }
+}
+
+enum _WatchStatus {
+  unwatched(0, null, Color(0xff9ca3af)),
+  planned(1, 'planned', Color(0xff3b82f6)),
+  watching(2, 'watching', Color(0xff8b5cf6)),
+  completed(3, 'completed', Color(0xff22c55e)),
+  dropped(5, 'dropped', Color(0xffef4444));
+
+  const _WatchStatus(this.code, this.collection, this.color);
+
+  final int code;
+  final String? collection;
+  final Color color;
+
+  String get label => groups[collection] ?? 'Не смотрел';
+
+  static _WatchStatus fromCode(Object? code) => values.firstWhere(
+    (status) => status.code == code,
+    orElse: () => unwatched,
+  );
+}
+
+class _WatchStatusSelect extends StatelessWidget {
+  const _WatchStatusSelect({required this.status, required this.onChanged});
+
+  final _WatchStatus status;
+  final ValueChanged<_WatchStatus?>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => AnimatedContainer(
+    duration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 220),
+    decoration: BoxDecoration(
+      color: status.color.withValues(alpha: .10),
+      border: Border.all(color: status.color.withValues(alpha: .55)),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: DropdownButtonHideUnderline(
+      child: DropdownButton<_WatchStatus>(
+        value: status,
+        onChanged: onChanged,
+        isExpanded: true,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        borderRadius: BorderRadius.circular(14),
+        icon: const Icon(Icons.expand_more_rounded),
+        iconEnabledColor: status.color,
+        items: [
+          for (final option in _WatchStatus.values)
+            DropdownMenuItem(
+              value: option,
+              child: Row(
+                children: [
+                  Icon(Icons.circle, size: 10, color: option.color),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(option.label, overflow: TextOverflow.ellipsis),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _FavoriteButton extends StatelessWidget {
+  const _FavoriteButton({required this.selected, required this.onPressed});
+
+  final bool selected;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => IconButton.outlined(
+    tooltip: selected ? 'Убрать из избранного' : 'В избранное',
+    isSelected: selected,
+    onPressed: onPressed,
+    icon: AnimatedSwitcher(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 360),
+      transitionBuilder: (child, animation) => ScaleTransition(
+        scale: Tween(
+          begin: .65,
+          end: 1.0,
+        ).chain(CurveTween(curve: Curves.easeOutBack)).animate(animation),
+        child: FadeTransition(opacity: animation, child: child),
+      ),
+      child: Icon(
+        selected ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        key: ValueKey(selected),
+        color: selected ? const Color(0xfff43f5e) : null,
+      ),
+    ),
+  );
 }

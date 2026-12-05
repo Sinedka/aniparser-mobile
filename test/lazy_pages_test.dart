@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:aniparser_mobile/core/core_api.dart';
 import 'package:aniparser_mobile/features/library/library_page.dart';
+import 'package:aniparser_mobile/features/search/catalog_filter_sheet.dart';
 import 'package:aniparser_mobile/features/search/search_page.dart';
 import 'package:aniparser_mobile/shared/widgets/loading_skeleton.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -52,6 +53,7 @@ void main() {
         home: Scaffold(
           body: SearchPage((method, args) async {
             expect(method, 'search');
+            if (args['query'] == '') return [];
             expect(args['query'], 'аниме');
             offsets.add(args['offset'] as int);
             if (offsets.length == 1) return first.future;
@@ -65,7 +67,8 @@ void main() {
       ),
     );
     await t.enterText(find.byType(TextField), 'аниме');
-    await t.pump(const Duration(milliseconds: 350));
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pump();
     expect(find.byType(RowSkeleton), findsWidgets);
     first.complete(
       List.generate(50, (i) => {'anime_id': i, 'title': 'Тайтл $i'}),
@@ -125,23 +128,84 @@ void main() {
                 'type': {'name': 'Полнометражка'},
                 'year': 2020,
                 'anime_status': {'title': 'Вышел'},
+                'views': 1250000,
               },
             ],
           ),
         ),
       ),
     );
-    await t.enterText(find.byType(TextField), 'аниме');
-    await t.pump(const Duration(milliseconds: 350));
     await t.pumpAndSettle();
 
     expect(find.text('Сериал · 2024 · Онгоинг'), findsOneWidget);
     expect(find.text('Полнометражка · 2020 · Вышел'), findsOneWidget);
     expect(find.textContaining('8.56', findRichText: true), findsOneWidget);
-    expect(find.textContaining('401000', findRichText: true), findsOneWidget);
+    expect(find.textContaining('401 тыс.', findRichText: true), findsOneWidget);
+    expect(find.textContaining('1,3 млн', findRichText: true), findsOneWidget);
     await t.tap(find.text('Тайтл'));
     await t.pumpAndSettle();
     expect(find.text('Карточка аниме'), findsOneWidget);
+  });
+
+  testWidgets('Catalog exclusions follow the core cursor past an empty page', (
+    t,
+  ) async {
+    final offsets = <int>[];
+    final exclusions = <Object?>[];
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SearchPage((method, args) async {
+            if (method == 'search') return [];
+            expect(method, 'searchPage');
+            exclusions.add(args['exclude_collections']);
+            final offset = args['offset'] as int;
+            offsets.add(offset);
+            return offset == 0
+                ? {'results': [], 'next_offset': 50}
+                : {
+                    'results': [
+                      {'anime_id': 9, 'title': 'Ещё не просмотрено'},
+                    ],
+                    'next_offset': null,
+                  };
+          }),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Фильтры'));
+    await t.pumpAndSettle();
+    final sheet = find.byType(CatalogFilterSheet);
+    final list = find.descendant(of: sheet, matching: find.byType(ListView));
+    final scroll = find
+        .descendant(of: list, matching: find.byType(Scrollable))
+        .first;
+    await t.scrollUntilVisible(
+      find.text('Скрыть из моих списков'),
+      200,
+      scrollable: scroll,
+    );
+    await t.scrollUntilVisible(
+      find.widgetWithText(FilterChip, 'Смотрю'),
+      100,
+      scrollable: scroll,
+    );
+    await t.tap(find.widgetWithText(FilterChip, 'Смотрю'));
+    await t.scrollUntilVisible(
+      find.widgetWithText(FilterChip, 'Просмотрено'),
+      100,
+      scrollable: scroll,
+    );
+    await t.tap(find.widgetWithText(FilterChip, 'Просмотрено'));
+    await t.tap(find.text('Применить'));
+    await t.pumpAndSettle();
+    expect(offsets, [0, 50]);
+    expect(exclusions, [
+      ['watching', 'completed'],
+      ['watching', 'completed'],
+    ]);
+    expect(find.text('Ещё не просмотрено'), findsOneWidget);
   });
 
   testWidgets('Late library response cannot replace the selected collection', (

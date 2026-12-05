@@ -93,7 +93,8 @@ class AnimeSummaryCard extends StatelessWidget {
                                       if (views > 0)
                                         _Metric(
                                           icon: Icons.visibility_outlined,
-                                          value: '$views',
+                                          value: _compactViews(views),
+                                          spokenValue: '$views',
                                           label: 'Просмотры',
                                           color: colors.onSurfaceVariant,
                                         ),
@@ -116,21 +117,41 @@ class AnimeSummaryCard extends StatelessWidget {
   }
 }
 
+String _compactViews(int views) {
+  const units = ['тыс.', 'млн', 'млрд', 'трлн'];
+  var amount = views.toDouble();
+  var unit = -1;
+  while (amount >= 999.95 && unit < units.length - 1) {
+    amount /= 1000;
+    unit++;
+  }
+  if (unit < 0) return '$views';
+
+  final tenths = (amount * 10).round();
+  final remainder = tenths % 10;
+  final number = remainder == 0
+      ? '${tenths ~/ 10}'
+      : '${tenths ~/ 10},$remainder';
+  return '$number ${units[unit]}';
+}
+
 class _Metric extends StatelessWidget {
   const _Metric({
     required this.icon,
     required this.value,
     required this.label,
     required this.color,
+    this.spokenValue,
   });
 
   final IconData icon;
   final String value, label;
+  final String? spokenValue;
   final Color color;
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: '$label, $value',
+    label: '$label, ${spokenValue ?? value}',
     excludeSemantics: true,
     child: Text.rich(
       TextSpan(

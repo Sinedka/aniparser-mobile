@@ -107,7 +107,7 @@ class _EpisodeBrowserState extends State<EpisodeBrowser>
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _choices('Плеер', sources, source, (index) {
+                  _dropdown('Плеер', sources, source, (index) {
                     setState(() {
                       playerName = sources[index]['name'] as String;
                       dubberName = null;
@@ -116,7 +116,7 @@ class _EpisodeBrowserState extends State<EpisodeBrowser>
                   if (loading) const LinearProgressIndicator(),
                   if (snapshot.hasError) _retry(),
                   const SizedBox(height: 12),
-                  _choices('Озвучка', dubbers, dub, (index) {
+                  _dropdown('Озвучка', dubbers, dub, (index) {
                     setState(
                       () => dubberName = dubbers[index]['name'] as String,
                     );
@@ -154,31 +154,38 @@ class _EpisodeBrowserState extends State<EpisodeBrowser>
     );
   }
 
-  Widget _choices(
+  Widget _dropdown(
     String title,
     List<RecordData> options,
     int selected,
     ValueChanged<int> select,
-  ) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(title, style: Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height: 4),
-      Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        children: [
+  ) => InputDecorator(
+    decoration: InputDecoration(
+      labelText: title,
+      border: const OutlineInputBorder(),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+    ),
+    child: DropdownButtonHideUnderline(
+      child: DropdownButton<int>(
+        value: selected,
+        isExpanded: true,
+        menuMaxHeight: 360,
+        borderRadius: BorderRadius.circular(12),
+        items: [
           for (var index = 0; index < options.length; index++)
-            ChoiceChip(
-              label: Text(options[index]['name'] as String),
-              selected: index == selected,
-              onSelected: (value) {
-                if (value) select(index);
-              },
+            DropdownMenuItem(
+              value: index,
+              child: Text(
+                options[index]['name'] as String,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
         ],
+        onChanged: (index) {
+          if (index != null && index != selected) select(index);
+        },
       ),
-    ],
+    ),
   );
 
   Widget _retry() => TextButton(

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/core_api.dart';
 import '../../shared/anime_record.dart';
 import '../../shared/widgets/anime_list.dart';
+import '../../shared/widgets/paged_anime_list.dart';
 import 'collections.dart';
 
 class LibraryPage extends StatefulWidget {
@@ -42,12 +43,15 @@ class _LibraryState extends State<LibraryPage> {
           valueListenable: libraryRevision,
           builder: (_, revision, _) => AnimeList(
             key: ValueKey((group, revision)),
-            loadPage: (offset, onCached) async => rows(
-              await loadCore(widget.core, 'collection', {
-                'collection': group,
-                'offset': offset,
-              }, (data) => onCached(rows(data).map(card).toList())),
-            ).map(card).toList(),
+            loadPage: (offset, onCached) async => AnimePage.fromRows(
+              rows(
+                await loadCore(widget.core, 'collection', {
+                  'collection': group,
+                  'offset': offset,
+                }, (data) => onCached(rows(data).map(card).toList())),
+              ).map(card).toList(),
+              offset,
+            ),
           ),
         ),
       ),
