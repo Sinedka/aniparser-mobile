@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/core_api.dart';
+import '../../diagnostics/journal.dart';
 import '../library/collections.dart';
 import 'episode_controls.dart';
 import 'episode_selection_panel.dart';
@@ -64,6 +65,8 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     current['number'] as String,
   );
   bool wasPlaying = false;
+  bool videoErrorLogged = false;
+  Stopwatch? buffering;
   final finishedOpenings = <String>{};
   OpeningClock opening = OpeningClock.from(null);
   bool hud = false;
@@ -137,6 +140,10 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       sources.add(anilibriaSource([]));
     }
     if (sources.isEmpty) {
+      appJournal.add(
+        'Плеер · нет доступных источников',
+        level: LogLevel.warning,
+      );
       setState(() => error = 'Нет доступных источников');
       return;
     }
@@ -214,6 +221,8 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     opening.elapsed.stop();
     wasPlaying = false;
     resumePlayback = false;
+    buffering = null;
+    videoErrorLogged = false;
     final old = video;
     video = null;
     clearTapSeek();
@@ -229,6 +238,7 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     });
     await old?.dispose();
     if (!alive()) return;
+    Stopwatch? startup;
     try {
       if (episodes.isEmpty && sources[source]['name'] == anilibriaName) {
         final available = await loadAnilibriaEpisodes(widget.core, id);
@@ -265,12 +275,17 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       if (streams.isEmpty) throw StateError('Нет доступных потоков');
       await VideoBufferPreference.configure(preferences.bufferSeconds);
       if (!alive()) return;
+      final uri = Uri.parse(streams[quality]['url']);
       final next = VideoPlayerController.networkUrl(
-        Uri.parse(streams[quality]['url']),
+        uri,
         videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
       );
       video = next;
+      startup = Stopwatch()..start();
+      appJournal.add('Видео · подключение к потоку · ${uri.host}');
       await next.initialize();
+      appJournal.add('Видео · поток готов · ${startup.elapsedMilliseconds} мс');
+      startup = null;
       if (!alive()) return;
       if (position > Duration.zero && position < next.value.duration)
         await next.seekTo(position);
@@ -296,6 +311,13 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       libraryRevision.value++;
       if (alive()) showControls();
     } catch (e) {
+      final timing = startup == null
+          ? ''
+          : ' · ${startup.elapsedMilliseconds} мс';
+      appJournal.add(
+        'Видео · ошибка открытия (${e.runtimeType})$timing',
+        level: alive() ? LogLevel.error : LogLevel.info,
+      );
       if (alive()) setState(() => error = 'Не удалось открыть серию\n$e');
     }
   }
@@ -320,6 +342,16 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     if (!mounted || leaving || v == null) return;
     if (tapSeekRequest == null && (!v.isBuffering || v.hasError)) {
       tapSeekPosition = null;
+    }
+    if (v.isBuffering) {
+      buffering ??= Stopwatch()..start();
+    } else if (buffering case final timer?) {
+      buffering = null;
+      appJournal.add('Видео · буферизация · ${timer.elapsedMilliseconds} мс');
+    }
+    if (v.hasError && !videoErrorLogged) {
+      videoErrorLogged = true;
+      appJournal.add('Видео · ошибка воспроизведения', level: LogLevel.error);
     }
     if (wasPlaying && !v.isPlaying && v.isInitialized) save();
     wasPlaying = v.isPlaying;

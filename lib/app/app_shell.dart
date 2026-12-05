@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/core_api.dart';
+import '../diagnostics/journal.dart';
 import '../features/account/account_page.dart';
 import '../features/home/home_page.dart';
 import '../features/library/library_page.dart';
@@ -28,6 +29,9 @@ class _ShellState extends State<AppShell> {
 
   void selectTab(int destination) {
     if (tab == destination) return;
+    appJournal.add(
+      'Раздел · ${const ['Главная', 'Поиск', 'Моё', 'Аккаунт'][destination]}',
+    );
     setState(() {
       tabHistory.remove(destination);
       tabHistory.add(tab);

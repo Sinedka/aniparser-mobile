@@ -34,16 +34,19 @@ class MainActivity : FlutterActivity() {
         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     }
     private var serviceBinder: IBinder? = null
+    private var startupFailureLogs: String? = null
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             serviceBinder = binder
             val reply = Messenger(Handler(Looper.getMainLooper()) { message ->
                 if (binder === serviceBinder) {
                     if (message.what == CoreService.READY) {
+                        startupFailureLogs = null
                         ready = true
                         waiting.forEach { it.success(CoreService.endpoint(this@MainActivity)) }
                         waiting.clear()
                     } else {
+                        startupFailureLogs = message.data.getString(CoreService.LOGS)
                         disconnect()
                     }
                 }
@@ -108,16 +111,19 @@ class MainActivity : FlutterActivity() {
         }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/ipc")
         channel.setMethodCallHandler { call, result ->
-            if (call.method != "endpoint") {
-                result.notImplemented()
-            } else if (ready) {
-                result.success(CoreService.endpoint(this))
-            } else {
-                waiting.add(result)
-                if (!bound) {
-                    bound = bindService(Intent(this, CoreService::class.java), connection, Context.BIND_AUTO_CREATE)
-                    if (!bound) disconnect()
+            when (call.method) {
+                "coreLogs" -> readCoreLogs(result, clear = false)
+                "clearCoreLogs" -> readCoreLogs(result, clear = true)
+                "endpoint" -> if (ready) {
+                    result.success(CoreService.endpoint(this))
+                } else {
+                    waiting.add(result)
+                    if (!bound) {
+                        bound = bindService(Intent(this, CoreService::class.java), connection, Context.BIND_AUTO_CREATE)
+                        if (!bound) disconnect()
+                    }
                 }
+                else -> result.notImplemented()
             }
         }
     }
@@ -151,6 +157,27 @@ class MainActivity : FlutterActivity() {
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(inPip, newConfig)
         pipChannel?.invokeMethod("modeChanged", inPip)
+    }
+
+    private fun readCoreLogs(result: MethodChannel.Result, clear: Boolean) {
+        val binder = serviceBinder
+        if (binder == null) {
+            if (clear) startupFailureLogs = startupFailureLogs?.let { "" }
+            result.success(startupFailureLogs)
+            return
+        }
+        val reply = Messenger(Handler(Looper.getMainLooper()) { message ->
+            result.success(message.data.getString(CoreService.LOGS))
+            true
+        })
+        try {
+            Messenger(binder).send(Message.obtain().apply {
+                what = if (clear) CoreService.CLEAR_LOGS else CoreService.READ_LOGS
+                replyTo = reply
+            })
+        } catch (_: RemoteException) {
+            result.error("ipc", "Сервис ядра недоступен", null)
+        }
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {

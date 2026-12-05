@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../diagnostics/journal.dart';
 import 'core_api.dart';
 
 class IpcClient {
   const IpcClient(this.endpoint);
   final String endpoint;
+  static int _requestId = 0;
 
   // Upstream replaces a client's previous subscription to the same collection.
   // A socket per request lets two shelves/pages subscribe independently.
@@ -15,13 +17,24 @@ class IpcClient {
     RecordData args = const {},
     Future<void> Function(RecordData)? onCached,
   ]) async {
-    final socket = await Socket.connect(
-      InternetAddress(endpoint, type: InternetAddressType.unix),
-      0,
-      timeout: const Duration(seconds: 5),
-    );
+    final tag = 'IPC #${++_requestId} · $method';
+    final timer = Stopwatch()..start();
+    void log(String result, {LogLevel level = LogLevel.info}) {
+      appJournal.add(
+        '$tag · $result · ${timer.elapsedMilliseconds} мс',
+        level: level,
+      );
+    }
+
+    appJournal.add('$tag · запрос');
+    Socket? socket;
     RecordData? cached;
     try {
+      socket = await Socket.connect(
+        InternetAddress(endpoint, type: InternetAddressType.unix),
+        0,
+        timeout: const Duration(seconds: 5),
+      );
       socket.writeln(jsonEncode({'id': 1, 'method': method, ...args}));
       await socket.flush();
       final lines = socket
@@ -34,30 +47,54 @@ class IpcClient {
         if (reply['id'] != 1)
           throw const FormatException('Unexpected IPC reply ID');
         if (reply['ok'] != true) {
-          if (cached != null) return cached;
+          final status = reply['status'];
+          final result = status is int ? 'Отказ ядра ($status)' : 'Отказ ядра';
+          if (cached != null) {
+            log('$result, использован кэш', level: LogLevel.warning);
+            return cached;
+          }
+          log(result, level: LogLevel.error);
           throw StateError(reply['error']?.toString() ?? 'Ошибка ядра');
         }
-        if (reply['refreshing'] != true) return reply;
+        if (reply['refreshing'] != true) {
+          log('ответ');
+          return reply;
+        }
         // An initial empty search/feed is also sent on a cold cache miss.
         if (reply['anime'] != null ||
             (reply['results'] as List?)?.isNotEmpty == true ||
             reply['next_offset'] != null ||
             (reply['feed']?['schedule'] as List?)?.isNotEmpty == true ||
             (reply['items'] as List?)?.isNotEmpty == true) {
+          if (cached == null) log('получен кэш, ожидается обновление');
           cached = reply;
           await onCached?.call(reply);
+        } else {
+          log('ожидается обновление');
         }
       }
       throw const SocketException('Ядро закрыло IPC-соединение');
-    } on IOException {
-      if (cached != null) return cached;
+    } on IOException catch (error) {
+      final result = 'Ошибка ввода-вывода (${error.runtimeType})';
+      if (cached != null) {
+        log('$result, использован кэш', level: LogLevel.warning);
+        return cached;
+      }
+      log(result, level: LogLevel.error);
       rethrow;
     } on TimeoutException {
-      if (cached != null) return cached;
+      if (cached != null) {
+        log('Тайм-аут, использован кэш', level: LogLevel.warning);
+        return cached;
+      }
+      log('Тайм-аут', level: LogLevel.error);
+      rethrow;
+    } on FormatException {
+      log('Неверный формат ответа', level: LogLevel.error);
       rethrow;
     } finally {
       // Upstream releases all subscriptions belonging to a disconnected client.
-      socket.destroy();
+      socket?.destroy();
     }
   }
 
