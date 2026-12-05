@@ -76,6 +76,9 @@ void main() {
     addTearDown(
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
+    const playerSettings = MethodChannel('aniparser/player_settings');
+    messenger.setMockMethodCallHandler(playerSettings, (_) async => {});
+    addTearDown(() => messenger.setMockMethodCallHandler(playerSettings, null));
     final streamRequests = <Object?>[];
     await tester.pumpWidget(
       MaterialApp(

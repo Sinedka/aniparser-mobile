@@ -59,3 +59,12 @@ int playbackIndex(List<RecordData> options, String field, Object? value) {
   final index = options.indexWhere((option) => option[field] == value);
   return index < 0 ? 0 : index;
 }
+
+int defaultPlaybackSource(List<RecordData> sources, Object? preferred) {
+  final saved = sources.indexWhere((source) => source['name'] == preferred);
+  if (saved >= 0) return saved;
+  final kodik = sources.indexWhere(
+    (source) => (source['name'] as String?)?.toLowerCase() == 'kodik',
+  );
+  return kodik < 0 ? 0 : kodik;
+}

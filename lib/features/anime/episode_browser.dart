@@ -85,9 +85,8 @@ class _EpisodeBrowserState extends State<EpisodeBrowser>
           return Center(child: _retry());
         }
 
-        final source = playbackIndex(
+        final source = defaultPlaybackSource(
           sources,
-          'name',
           playerName ?? saved?['player'],
         );
         final name = sources[source]['name'] as String;

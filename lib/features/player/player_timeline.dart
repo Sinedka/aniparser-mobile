@@ -1,3 +1,8 @@
+import 'dart:math' as math;
+
+// VideoProgressIndicator reads the theme from Flutter's legacy Material library.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' as flutter;
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
@@ -12,27 +17,46 @@ class PlayerTimeline extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.bottomCenter,
-    child: SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-        child: Row(
-          children: [
-            Text(timeLabel(controller.value.position)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: VideoProgressIndicator(
-                controller,
-                allowScrubbing: true,
-                colors: const VideoProgressColors(playedColor: green),
+  Widget build(BuildContext context) {
+    final insets = MediaQuery.paddingOf(context);
+    final horizontalInset = math.max(12.0, math.max(insets.left, insets.right));
+    const timeStyle = TextStyle(
+      color: Colors.white,
+      fontSize: 16,
+      fontWeight: FontWeight.w500,
+    );
+
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: SafeArea(
+        left: false,
+        top: false,
+        right: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(horizontalInset, 0, horizontalInset, 20),
+          child: Row(
+            children: [
+              Text(timeLabel(controller.value.position), style: timeStyle),
+              const SizedBox(width: 12),
+              Expanded(
+                child: flutter.ProgressIndicatorTheme(
+                  data: const flutter.ProgressIndicatorThemeData(
+                    linearMinHeight: 6,
+                  ),
+                  child: VideoProgressIndicator(
+                    controller,
+                    allowScrubbing: true,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    colors: const VideoProgressColors(playedColor: green),
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Text(timeLabel(controller.value.duration)),
-          ],
+              const SizedBox(width: 12),
+              Text(timeLabel(controller.value.duration), style: timeStyle),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
