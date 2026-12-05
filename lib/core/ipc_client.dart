@@ -81,6 +81,10 @@ class IpcClient {
     switch (method) {
       case 'hello':
         return request('hello');
+      case 'appSettings':
+        return request('getAppSettings');
+      case 'updateAppSettings':
+        return request('updateAppSettings', args);
       case 'feed':
         return load('subscribeFeed', {}, (reply) => reply['feed']['schedule']);
       case 'search':

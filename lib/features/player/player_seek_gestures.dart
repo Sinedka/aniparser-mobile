@@ -9,12 +9,14 @@ class PlayerSeekGestures extends StatefulWidget {
   const PlayerSeekGestures({
     super.key,
     required this.controller,
+    this.pendingPosition,
     required this.stepSeconds,
     required this.onSeek,
     required this.onSingleTap,
   });
 
   final VideoPlayerController? controller;
+  final Duration? pendingPosition;
   final int stepSeconds;
   final ValueChanged<Duration> onSeek;
   final VoidCallback onSingleTap;
@@ -29,7 +31,7 @@ class _PlayerSeekGesturesState extends State<PlayerSeekGestures> {
 
   Timer? _tapTimer, _feedbackTimer;
   int _tapDirection = 0, _tapCount = 0, _feedbackDirection = 1;
-  int _seconds = 0, _pulse = 0;
+  int _seconds = 0;
   Duration _origin = Duration.zero;
   bool _feedbackVisible = false;
 
@@ -40,7 +42,10 @@ class _PlayerSeekGesturesState extends State<PlayerSeekGestures> {
     _tapDirection = direction;
     _tapCount = continuing ? _tapCount + 1 : 1;
     _tapTimer = Timer(tapWindow, () {
-      if (_tapCount == 1) widget.onSingleTap();
+      if (_tapCount != 1) return;
+      _feedbackTimer?.cancel();
+      if (_feedbackVisible) setState(() => _feedbackVisible = false);
+      widget.onSingleTap();
     });
 
     final value = widget.controller?.value;
@@ -49,7 +54,7 @@ class _PlayerSeekGesturesState extends State<PlayerSeekGestures> {
         !value.isInitialized ||
         value.hasError)
       return;
-    if (_tapCount == 2) _origin = value.position;
+    if (_tapCount == 2) _origin = widget.pendingPosition ?? value.position;
     final milliseconds =
         (_origin.inMilliseconds +
                 direction * (_tapCount - 1) * widget.stepSeconds * 1000)
@@ -60,7 +65,6 @@ class _PlayerSeekGesturesState extends State<PlayerSeekGestures> {
       _feedbackDirection = direction;
       _seconds = ((target - _origin).inMilliseconds.abs() / 1000).round();
       _feedbackVisible = true;
-      _pulse++;
     });
     _feedbackTimer = Timer(feedbackDuration, () {
       setState(() => _feedbackVisible = false);
@@ -126,39 +130,25 @@ class _PlayerSeekGesturesState extends State<PlayerSeekGestures> {
                         horizontal: 24,
                         vertical: 8,
                       ),
-                      child: TweenAnimationBuilder<double>(
-                        key: ValueKey(_pulse),
-                        tween: Tween(begin: 0, end: 1),
-                        duration: const Duration(milliseconds: 260),
-                        curve: Curves.easeOutCubic,
-                        builder: (context, amount, child) =>
-                            Transform.translate(
-                              offset: Offset(
-                                _feedbackDirection * (amount - 1) * 18,
-                                0,
-                              ),
-                              child: child,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            forward
+                                ? Icons.fast_forward_rounded
+                                : Icons.fast_rewind_rounded,
+                            color: green,
+                            size: 40,
+                          ),
+                          Text(
+                            label,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 28,
+                              fontWeight: FontWeight.w700,
                             ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              forward
-                                  ? Icons.fast_forward_rounded
-                                  : Icons.fast_rewind_rounded,
-                              color: green,
-                              size: 40,
-                            ),
-                            Text(
-                              label,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 28,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),

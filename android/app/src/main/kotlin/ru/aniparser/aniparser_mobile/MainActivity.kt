@@ -79,30 +79,15 @@ class MainActivity : FlutterActivity() {
         val playerSettings = getSharedPreferences("aniparser_player", Context.MODE_PRIVATE)
         playerSettingsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/player_settings")
         playerSettingsChannel?.setMethodCallHandler { call, result ->
-            when (call.method) {
-                "get" -> result.success(mapOf(
-                    "autoNext" to playerSettings.getBoolean("auto_next", true),
-                    "opening" to playerSettings.getString("opening_skip", "automatic"),
-                    "seekSeconds" to playerSettings.getInt("double_tap_seek_seconds", 10),
-                ))
-                "set" -> {
-                    val autoNext = call.argument<Boolean>("autoNext")
-                    val opening = call.argument<String>("opening")
-                    val seekSeconds = call.argument<Int>("seekSeconds")
-                    if (autoNext == null || opening !in listOf("automatic", "manual", "disabled") ||
-                        seekSeconds == null || seekSeconds !in listOf(5, 10, 15, 30)
-                    ) {
-                        result.error("invalid_player_settings", "Unsupported player settings", null)
-                    } else {
-                        playerSettings.edit()
-                            .putBoolean("auto_next", autoNext)
-                            .putString("opening_skip", opening)
-                            .putInt("double_tap_seek_seconds", seekSeconds)
-                            .apply()
-                        result.success(null)
-                    }
-                }
-                else -> result.notImplemented()
+            if (call.method != "get") {
+                result.notImplemented()
+            } else {
+                val legacySettings = playerSettings.all
+                result.success(buildMap {
+                    legacySettings["auto_next"]?.let { put("autoNext", it) }
+                    legacySettings["opening_skip"]?.let { put("opening", it) }
+                    legacySettings["double_tap_seek_seconds"]?.let { put("seekSeconds", it) }
+                }.takeIf { it.isNotEmpty() })
             }
         }
         pipChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/player_pip")

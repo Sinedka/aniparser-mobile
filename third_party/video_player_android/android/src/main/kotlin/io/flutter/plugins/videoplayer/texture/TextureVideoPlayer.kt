@@ -110,7 +110,7 @@ constructor(
     ): TextureVideoPlayer {
       return TextureVideoPlayer(events, surfaceProducer, asset.mediaItem, options) {
         val builder = ExoPlayer.Builder(context)
-        ForwardBuffer.loadControl(context, options)?.let { builder.setLoadControl(it) }
+        ForwardBuffer.loadControl(options)?.let { builder.setLoadControl(it) }
         val trackSelector = DefaultTrackSelector(context)
         builder
             .setTrackSelector(trackSelector)

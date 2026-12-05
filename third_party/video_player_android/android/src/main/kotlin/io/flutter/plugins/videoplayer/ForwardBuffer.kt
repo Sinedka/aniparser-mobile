@@ -15,21 +15,20 @@ internal object ForwardBuffer {
   private fun preferences(context: Context) =
       context.getSharedPreferences("aniparser_player", Context.MODE_PRIVATE)
 
-  private fun seconds(context: Context): Int =
-      preferences(context).getInt(KEY, DEFAULT_SECONDS).coerceIn(DEFAULT_SECONDS, MAX_SECONDS)
+  private var maxBufferSeconds = DEFAULT_SECONDS
 
   fun bind(context: Context, messenger: BinaryMessenger): MethodChannel =
       MethodChannel(messenger, "aniparser/player_buffer").apply {
         setMethodCallHandler { call, result ->
           when (call.method) {
-            "get" -> result.success(seconds(context))
-            "set" -> {
+            "get" -> result.success(preferences(context).all[KEY] as? Int)
+            "configure" -> {
               val seconds = call.arguments as? Int
               if (seconds == null || seconds !in DEFAULT_SECONDS..MAX_SECONDS ||
                   seconds % STEP_SECONDS != 0) {
                 result.error("invalid_buffer", "Unsupported forward buffer length", null)
               } else {
-                preferences(context).edit().putInt(KEY, seconds).apply()
+                maxBufferSeconds = seconds
                 result.success(null)
               }
             }
@@ -39,8 +38,7 @@ internal object ForwardBuffer {
       }
 
   @androidx.annotation.OptIn(UnstableApi::class)
-  fun loadControl(context: Context, options: VideoPlayerOptions): DefaultLoadControl? {
-    val maxBufferSeconds = seconds(context)
+  fun loadControl(options: VideoPlayerOptions): DefaultLoadControl? {
     val backBufferMs = options.backBufferDurationMs ?: 0
     require(backBufferMs >= 0) { "backBufferDurationMs must be at least 0" }
     if (maxBufferSeconds == DEFAULT_SECONDS && backBufferMs == 0L) return null
