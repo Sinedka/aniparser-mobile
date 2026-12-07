@@ -32,6 +32,7 @@ class PlayerPage extends StatefulWidget {
 
 class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   static const pipChannel = OptionalMethodChannel('aniparser/player_pip');
+  static const screenChannel = OptionalMethodChannel('aniparser/player_screen');
   static const bufferChannel = OptionalMethodChannel('aniparser/player_buffer');
   static const minBufferSeconds = 50;
   static const maxBufferSeconds = 120;
@@ -50,6 +51,7 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   bool savingBuffer = false;
   bool controls = true, foreground = true, leaving = false;
   bool pictureInPicture = false, resumePlayback = false;
+  bool keepScreenOn = false;
   double? pipAspectRatio;
   List<RecordData> streams = [];
   VideoPlayerController? video;
@@ -224,7 +226,7 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     resumePlayback = false;
     final old = video;
     video = null;
-    updatePip();
+    updatePlaybackWindow();
     old?.removeListener(tick);
     await old?.dispose();
     if (!alive()) return;
@@ -300,16 +302,20 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     }
   }
 
-  void updatePip() {
+  void updatePlaybackWindow() {
     final value = video?.value;
-    final double? ratio =
+    final playing =
         !leaving &&
-            value != null &&
-            value.isInitialized &&
-            value.isPlaying &&
-            !value.hasError
-        ? value.aspectRatio
-        : null;
+        value != null &&
+        value.isInitialized &&
+        value.isPlaying &&
+        !value.hasError;
+    if (playing != keepScreenOn) {
+      keepScreenOn = playing;
+      unawaited(screenChannel.invokeMethod<void>('setKeepScreenOn', playing));
+    }
+
+    final ratio = playing ? value.aspectRatio : null;
     if (ratio == pipAspectRatio) return;
     pipAspectRatio = ratio;
     unawaited(pipChannel.invokeMethod<void>('setAspectRatio', ratio));
@@ -320,7 +326,7 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     if (!mounted || leaving || v == null) return;
     if (wasPlaying && !v.isPlaying && v.isInitialized) save();
     wasPlaying = v.isPlaying;
-    updatePip();
+    updatePlaybackWindow();
     updateNextEpisode(v);
     hud =
         preferences.opening != OpeningSkipMode.disabled &&
@@ -450,7 +456,7 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     }
     leaving = true;
     cancelNextEpisode();
-    updatePip();
+    updatePlaybackWindow();
     version++;
     opening.cancel();
     hideTimer?.cancel();
@@ -475,7 +481,7 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     pipChannel.setMethodCallHandler(null);
     leaving = true;
-    updatePip();
+    updatePlaybackWindow();
     video?.removeListener(tick);
     video?.dispose();
     super.dispose();
