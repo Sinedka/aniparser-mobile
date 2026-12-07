@@ -19,6 +19,7 @@ class _SearchState extends State<SearchPage> {
   RecordData appliedFilters = const {};
   int searchRevision = 0;
   bool showLengthError = false;
+  Map<String, String>? genreOptions;
 
   bool isTooShort(String text) => text.isNotEmpty && text.characters.length < 3;
 
@@ -42,13 +43,21 @@ class _SearchState extends State<SearchPage> {
     });
   }
 
+  Future<Map<String, String>> loadGenreOptions() async {
+    return genreOptions ??= {
+      for (final genre in rows(await widget.core('genres', const {})))
+        (genre['value'] as int).toString(): genre['title'] as String,
+    };
+  }
+
   Future<void> filters() async {
     FocusScope.of(context).unfocus();
     final selected = await showModalBottomSheet<RecordData>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => CatalogFilterSheet(appliedFilters),
+      builder: (_) =>
+          CatalogFilterSheet(appliedFilters, loadGenres: loadGenreOptions),
     );
     if (selected != null && mounted) {
       setState(() {

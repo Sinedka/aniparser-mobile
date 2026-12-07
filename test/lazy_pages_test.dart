@@ -156,7 +156,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: SearchPage((method, args) async {
-            if (method == 'search') return [];
+            if (method == 'search' || method == 'genres') return [];
             expect(method, 'searchPage');
             exclusions.add(args['exclude_collections']);
             final offset = args['offset'] as int;
@@ -206,6 +206,77 @@ void main() {
       ['watching', 'completed'],
     ]);
     expect(find.text('Ещё не просмотрено'), findsOneWidget);
+  });
+
+  testWidgets('Catalog loads genres and applies their IDs to a title search', (
+    t,
+  ) async {
+    var genreLoads = 0;
+    final searches = <RecordData>[];
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SearchPage((method, args) async {
+            if (method == 'genres') {
+              if (++genreLoads == 1) throw StateError('Ошибка сети');
+              return [
+                {'title': 'Музыка', 'value': 12},
+                {'title': 'Мистика', 'value': 48},
+              ];
+            }
+            expect(method, 'search');
+            searches.add(args);
+            return [];
+          }),
+        ),
+      ),
+    );
+    await t.enterText(find.byType(TextField), 'аниме');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+
+    final sheet = find.byType(CatalogFilterSheet);
+    final scroll = find
+        .descendant(of: sheet, matching: find.byType(Scrollable))
+        .first;
+    Future<void> openFilters() async {
+      await t.tap(find.byTooltip('Фильтры'));
+      await t.pumpAndSettle();
+    }
+
+    await openFilters();
+    await t.tap(find.text('Жанры'));
+    await t.pumpAndSettle();
+    final retry = find.widgetWithText(TextButton, 'Повторить');
+    await t.scrollUntilVisible(retry, 150, scrollable: scroll);
+    expect(find.text('Не удалось загрузить жанры'), findsOneWidget);
+    await t.tap(retry);
+    await t.pumpAndSettle();
+    final music = find.widgetWithText(FilterChip, 'Музыка');
+    final mystery = find.widgetWithText(FilterChip, 'Мистика');
+    await t.scrollUntilVisible(music, 100, scrollable: scroll);
+    await t.tap(music);
+    final genreField = find.widgetWithText(TextField, 'Найти жанр');
+    await t.enterText(genreField, 'мист');
+    await t.pumpAndSettle();
+    expect(music, findsNothing);
+    await t.tap(mystery);
+    await t.tap(find.text('Применить'));
+    await t.pumpAndSettle();
+    expect(searches.last, {
+      'query': 'аниме',
+      'genres': ['12', '48'],
+      'offset': 0,
+    });
+
+    await openFilters();
+    await t.scrollUntilVisible(music, 150, scrollable: scroll);
+    expect(t.widget<FilterChip>(music).selected, isTrue);
+    expect(genreLoads, 2);
+    await t.tap(find.text('Сбросить'));
+    await t.tap(find.text('Применить'));
+    await t.pumpAndSettle();
+    expect(searches.last, {'query': 'аниме', 'offset': 0});
   });
 
   testWidgets('Late library response cannot replace the selected collection', (

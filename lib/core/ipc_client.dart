@@ -124,6 +124,8 @@ class IpcClient {
         return request('updateAppSettings', args);
       case 'feed':
         return load('subscribeFeed', {}, (reply) => reply['feed']['schedule']);
+      case 'genres':
+        return (await request('getGenres'))['genres'];
       case 'search':
       case 'searchPage':
         return load('subscribeSearch', {
