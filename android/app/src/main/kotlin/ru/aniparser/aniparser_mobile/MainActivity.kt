@@ -17,6 +17,7 @@ import android.os.Messenger
 import android.os.PowerManager
 import android.os.RemoteException
 import android.util.Rational
+import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -28,6 +29,7 @@ class MainActivity : FlutterActivity() {
     private var ready = false
     private lateinit var channel: MethodChannel
     private var pipChannel: MethodChannel? = null
+    private var playerScreenChannel: MethodChannel? = null
     private var playerSettingsChannel: MethodChannel? = null
     private var pipAspectRatio: Rational? = null
     private val supportsPip by lazy {
@@ -79,6 +81,20 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        playerScreenChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/player_screen")
+        playerScreenChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setKeepScreenOn" -> {
+                    if (call.arguments == true) {
+                        window.addFlags(FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(FLAG_KEEP_SCREEN_ON)
+                    }
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
         val playerSettings = getSharedPreferences("aniparser_player", Context.MODE_PRIVATE)
         playerSettingsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/player_settings")
         playerSettingsChannel?.setMethodCallHandler { call, result ->
@@ -181,6 +197,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        playerScreenChannel?.setMethodCallHandler(null)
+        playerScreenChannel = null
+        window.clearFlags(FLAG_KEEP_SCREEN_ON)
         playerSettingsChannel?.setMethodCallHandler(null)
         playerSettingsChannel = null
         pipChannel?.setMethodCallHandler(null)
