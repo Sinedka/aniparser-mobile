@@ -4,6 +4,7 @@ import 'package:aniparser_mobile/core/core_api.dart';
 import 'package:aniparser_mobile/features/library/library_page.dart';
 import 'package:aniparser_mobile/features/search/catalog_filter_sheet.dart';
 import 'package:aniparser_mobile/features/search/search_page.dart';
+import 'package:aniparser_mobile/shared/widgets/anime_summary_card.dart';
 import 'package:aniparser_mobile/shared/widgets/loading_skeleton.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -40,6 +41,78 @@ void main() {
     expect(find.text('Обновлённый тайтл'), findsOneWidget);
     expect(find.byType(RowSkeleton), findsNothing);
     expect(offsets, [0]);
+  });
+
+  testWidgets('Library cards open and swiping left removes from one list', (
+    t,
+  ) async {
+    final changes = <RecordData>[];
+    var inHistory = true;
+    var failRemoval = true;
+    final item = {
+      'anime_id': 7,
+      'anime': {
+        'title': 'Тайтл из списка',
+        'type': {'name': 'Сериал'},
+        'year': 2024,
+      },
+      'save_data': {'episode': '3', 'time': 360},
+    };
+    await t.pumpWidget(
+      MaterialApp(
+        routes: {
+          '/anime/7': (_) => const Scaffold(body: Text('Карточка аниме')),
+        },
+        home: Scaffold(
+          body: LibraryPage((method, args) async {
+            if (method == 'change') {
+              changes.add(args);
+              if (failRemoval) throw StateError('Ошибка записи');
+              inHistory = false;
+              return true;
+            }
+            expect(method, 'collection');
+            return args['collection'] == 'favorites' || inHistory ? [item] : [];
+          }, 'history'),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.byType(AnimeSummaryCard), findsOneWidget);
+    expect(find.text('Сериал · 2024'), findsOneWidget);
+    expect(find.text('Серия 3 · 6 мин'), findsOneWidget);
+
+    await t.tap(find.text('Тайтл из списка'));
+    await t.pumpAndSettle();
+    expect(find.text('Карточка аниме'), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+
+    final row = find.byKey(const ValueKey(('history', 7)));
+    await t.drag(row, const Offset(500, 0));
+    await t.pumpAndSettle();
+    expect(changes, isEmpty);
+
+    await t.drag(row, const Offset(-500, 0));
+    await t.pumpAndSettle();
+    expect(changes, [
+      {'collection': 'history', 'id': 7, 'add': false},
+    ]);
+    expect(find.text('Тайтл из списка'), findsOneWidget);
+    expect(find.textContaining('Не удалось убрать аниме'), findsOneWidget);
+
+    failRemoval = false;
+    await t.drag(row, const Offset(-500, 0));
+    await t.pumpAndSettle();
+    expect(changes, [
+      {'collection': 'history', 'id': 7, 'add': false},
+      {'collection': 'history', 'id': 7, 'add': false},
+    ]);
+    expect(find.text('Пока пусто'), findsOneWidget);
+
+    await t.tap(find.text('Избранное'));
+    await t.pumpAndSettle();
+    expect(find.text('Тайтл из списка'), findsOneWidget);
   });
 
   testWidgets('Search appends near the end and retries the failed offset', (

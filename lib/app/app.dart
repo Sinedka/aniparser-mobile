@@ -33,6 +33,10 @@ class _AniParserState extends State<AniParser> {
       final animeId = uri.pathSegments.firstOrNull == 'anime'
           ? int.tryParse(uri.pathSegments.last)
           : null;
+      final genreId = int.tryParse(
+        uri.queryParameters['genre'] ?? '',
+        radix: 10,
+      );
       return MaterialPageRoute<void>(
         settings: settings,
         // Let arriving card data replace the skeleton during the transition.
@@ -50,6 +54,10 @@ class _AniParserState extends State<AniParser> {
                 const {'/search': 1, '/library': 2, '/account': 3}[uri.path] ??
                 0,
             collection: uri.queryParameters['tab'] ?? 'history',
+            initialSearchFilters: {
+              if (uri.path == '/search' && genreId != null && genreId > 0)
+                'genres': [genreId.toString()],
+            },
           );
         },
       );

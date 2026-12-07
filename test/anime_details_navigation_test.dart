@@ -65,6 +65,103 @@ void main() {
     ]);
   });
 
+  testWidgets('Details colors release pills and overlays source ratings', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 760);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    Finder pill(String label) => find.ancestor(
+      of: find.text(label),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Material && widget.shape is StadiumBorder,
+      ),
+    );
+    Color? pillColor(String label) =>
+        tester.widget<Material>(pill(label)).color;
+
+    final statusColors = <Color?>{};
+    for (final (alias, label) in [
+      ('released', 'Вышел'),
+      ('ongoing', 'Онгоинг'),
+      ('announcement', 'Анонс'),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AnimeDetailsPage(
+            (_, _) async => {
+              'anime_id': 7,
+              'title': 'Тайтл',
+              'type': {'name': 'Сериал'},
+              'year': 2024,
+              'anime_status': {'alias': alias},
+              'save_data': {'episode': '1'},
+              'genres': [
+                {'title': 'Фантастика'},
+              ],
+              'rating': {
+                'average': 8.2,
+                'kp_rating': 7.8,
+                'myanimelist_rating': 8.5,
+                'anidub_rating': 0,
+              },
+            },
+            7,
+            key: ValueKey(alias),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(pill('Сериал')).dy,
+        tester.getTopLeft(pill('2024')).dy,
+      );
+      expect(
+        tester.getTopLeft(pill('Сериал')).dx,
+        lessThan(tester.getTopLeft(pill('2024')).dx),
+      );
+      expect(
+        tester.getTopLeft(pill(label)).dy,
+        greaterThan(tester.getBottomLeft(pill('2024')).dy),
+      );
+      expect(pillColor('Сериал'), pillColor('2024'));
+      expect(pillColor('8.2'), isNot(pillColor(label)));
+      statusColors.add(pillColor(label));
+    }
+    expect(statusColors, hasLength(3));
+    expect(statusColors, isNot(contains(pillColor('2024'))));
+    expect(find.text('Я.Аниме 8.2'), findsNothing);
+    final playButton = find.widgetWithText(FilledButton, 'Продолжить просмотр');
+    final playRect = tester.getRect(playButton);
+    final genreRect = tester.getRect(pill('Фантастика'));
+    expect(genreRect.top, greaterThan(playRect.bottom));
+
+    await tester.tap(pill('8.2'));
+    await tester.pumpAndSettle();
+    expect(pill('Я.Аниме 8.2').hitTestable(), findsOneWidget);
+    expect(pill('Кинопоиск 7.8'), findsOneWidget);
+    expect(pill('MyAnimeList 8.5'), findsOneWidget);
+    expect(find.textContaining('AniDub'), findsNothing);
+    expect(tester.getRect(playButton), playRect);
+    expect(tester.getRect(pill('Фантастика')), genreRect);
+    expect(
+      tester.getTopLeft(pill('Я.Аниме 8.2')).dy,
+      greaterThan(tester.getBottomLeft(pill('8.2')).dy),
+    );
+
+    await tester.tap(pill('8.2'));
+    await tester.pumpAndSettle();
+    expect(find.text('Кинопоиск 7.8'), findsNothing);
+
+    await tester.tap(pill('8.2'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(AnimeCover).hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Кинопоиск 7.8'), findsNothing);
+  });
+
   testWidgets('Details swipes to playable episodes and shared viewing cards', (
     tester,
   ) async {
@@ -145,7 +242,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Описание тайтла').hitTestable(), findsOneWidget);
     final poster = tester.getRect(find.byType(AnimeCover).hitTestable());
-    for (final text in ['Сериал · 2023', 'Фантастика']) {
+    for (final text in ['Сериал', '2023']) {
       final info = tester.getRect(find.text(text).hitTestable());
       expect(info.left, greaterThan(poster.right));
       expect(info.top, lessThan(poster.bottom));

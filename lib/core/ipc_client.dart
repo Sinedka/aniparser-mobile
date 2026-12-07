@@ -145,6 +145,7 @@ class IpcClient {
               'types',
               'season',
               'genres',
+              'studio_ids',
               'min_rating',
               'max_rating',
               'to_year',

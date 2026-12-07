@@ -10,7 +10,9 @@ import '../../shared/widgets/query_view.dart';
 import '../library/collections.dart';
 import '../player/playback_sources.dart';
 import '../player/player_route.dart';
+import 'anime_metadata.dart';
 import 'episode_browser.dart';
+import 'studio_anime_page.dart';
 
 class AnimeDetailsPage extends StatefulWidget {
   const AnimeDetailsPage(this.core, this.id, {super.key});
@@ -127,17 +129,6 @@ class _DetailsState extends State<AnimeDetailsPage> {
   Widget overview(RecordData anime, {required bool canPlay}) {
     final status = _WatchStatus.fromCode(anime['status']);
     final favorite = anime['favorite'] == true;
-    final metadata = [
-      anime['type']?['name'],
-      if ((anime['year'] ?? 0) > 0) anime['year'],
-      anime['anime_status']?['title'],
-      if ((anime['rating']?['average'] ?? 0) > 0)
-        '★ ${(anime['rating']['average'] as num).toStringAsFixed(1)}',
-    ].where((v) => v != null && v != '').join(' · ');
-    final genres = rows(anime['genres'] ?? [])
-        .map((g) => g['title'])
-        .whereType<String>()
-        .join(', ');
     return ListView(
       key: const PageStorageKey('anime-overview'),
       padding: const EdgeInsets.all(16),
@@ -146,20 +137,18 @@ class _DetailsState extends State<AnimeDetailsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(width: 140, child: AnimeCover(anime)),
-            if (metadata.isNotEmpty || genres.isNotEmpty) ...[
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (metadata.isNotEmpty) Text(metadata),
-                    if (metadata.isNotEmpty && genres.isNotEmpty)
-                      const SizedBox(height: 8),
-                    if (genres.isNotEmpty) Text(genres),
-                  ],
+            const SizedBox(width: 16),
+            Expanded(
+              child: AnimeMetadata(
+                anime,
+                onStudioSelected: (id, name) => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => StudioAnimePage(widget.core, id, name),
+                  ),
                 ),
               ),
-            ],
+            ),
           ],
         ),
         const SizedBox(height: 12),
@@ -175,6 +164,10 @@ class _DetailsState extends State<AnimeDetailsPage> {
                   if (mounted) setState(() => revision++);
                 }
               : null,
+        ),
+        AnimeGenres(
+          anime,
+          onSelected: (id) => Navigator.pushNamed(context, '/search?genre=$id'),
         ),
         const SizedBox(height: 8),
         Row(

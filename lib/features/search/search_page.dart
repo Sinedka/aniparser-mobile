@@ -2,21 +2,27 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
 import '../../shared/widgets/anime_list.dart';
-import '../../shared/widgets/anime_summary_card.dart';
 import '../../shared/widgets/paged_anime_list.dart';
 import '../library/collections.dart';
 import 'catalog_filter_sheet.dart';
 
 class SearchPage extends StatefulWidget {
-  const SearchPage(this.core, {super.key});
+  const SearchPage(
+    this.core, {
+    super.key,
+    this.initialFilters = const {},
+    this.showCatalogFilters = true,
+  });
   final CoreCall core;
+  final RecordData initialFilters;
+  final bool showCatalogFilters;
   @override
   State<SearchPage> createState() => _SearchState();
 }
 
 class _SearchState extends State<SearchPage> {
   String query = '';
-  RecordData appliedFilters = const {};
+  late RecordData appliedFilters = widget.initialFilters;
   int searchRevision = 0;
   bool showLengthError = false;
   Map<String, String>? genreOptions;
@@ -73,10 +79,6 @@ class _SearchState extends State<SearchPage> {
     final excludesCollections = params.containsKey('exclude_collections');
     Widget results(int? collectionRevision) => AnimeList(
       key: ValueKey((searchRevision, collectionRevision)),
-      buildItem: (item) => AnimeSummaryCard(
-        item,
-        onTap: () => Navigator.pushNamed(context, '/anime/${item['anime_id']}'),
-      ),
       loadPage: (offset, onCached) async {
         final data = await loadCore(
           widget.core,
@@ -100,11 +102,13 @@ class _SearchState extends State<SearchPage> {
               prefixIcon: const Icon(Icons.search),
               labelText: 'Название аниме',
               errorText: showLengthError ? 'Нужно минимум 3 символа' : null,
-              suffixIcon: IconButton(
-                tooltip: 'Фильтры',
-                onPressed: filters,
-                icon: const Icon(Icons.tune),
-              ),
+              suffixIcon: widget.showCatalogFilters
+                  ? IconButton(
+                      tooltip: 'Фильтры',
+                      onPressed: filters,
+                      icon: const Icon(Icons.tune),
+                    )
+                  : null,
             ),
             onChanged: updateValidation,
             onSubmitted: submit,

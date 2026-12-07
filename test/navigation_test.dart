@@ -195,4 +195,144 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Онгоинги'), findsOneWidget);
   });
+
+  testWidgets('Genres open search and studios open a separate catalog', (
+    t,
+  ) async {
+    final requests = <Map<String, dynamic>>[];
+    await t.pumpWidget(
+      AniParser(
+        core: (method, args) async {
+          if (method == 'details') {
+            if (args['id'] == 10) {
+              return {'anime_id': 10, 'title': 'Карточка работы студии'};
+            }
+            return {
+              'anime_id': 7,
+              'title': 'Карточка аниме',
+              'anime_status': {'alias': 'released'},
+              'studios': [
+                {'id': 42, 'title': 'MAPPA'},
+                {'id': 73, 'title': 'Bones'},
+              ],
+              'genres': [
+                {'id': 16, 'title': 'Комедия'},
+                {'id': 21, 'title': 'Фантастика'},
+              ],
+            };
+          }
+          if (method == 'genres') {
+            return [
+              {'value': 16, 'title': 'Комедия'},
+              {'value': 21, 'title': 'Фантастика'},
+            ];
+          }
+          if (method == 'search' && args.containsKey('query')) {
+            requests.add(args);
+            return [
+              if (args.containsKey('studio_ids'))
+                {
+                  'anime_id': 10,
+                  'title': args['query'] == ''
+                      ? 'Найдено по студии'
+                      : 'Подходит по названию',
+                }
+              else if (args.containsKey('genres'))
+                {'anime_id': 8, 'title': 'Найдено по жанру'}
+              else
+                {'anime_id': 7, 'title': 'Найдено по названию'},
+            ];
+          }
+          return [];
+        },
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Поиск'));
+    await t.pumpAndSettle();
+    final search = find.byType(TextField).hitTestable();
+    await t.enterText(search, 'исходный запрос');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Найдено по названию'));
+    await t.pumpAndSettle();
+    expect(
+      t.getTopLeft(find.text('MAPPA')).dy,
+      t.getTopLeft(find.text('Вышел')).dy,
+    );
+    expect(
+      t.getTopLeft(find.text('MAPPA')).dx,
+      greaterThan(t.getTopLeft(find.text('Вышел')).dx),
+    );
+    await t.tap(find.text('Комедия'));
+    await t.pumpAndSettle();
+
+    expect(
+      t.widget<EditableText>(find.byType(EditableText)).controller.text,
+      '',
+    );
+    expect(requests.last, {
+      'query': '',
+      'genres': ['16'],
+      'offset': 0,
+    });
+    expect(find.text('Найдено по жанру'), findsOneWidget);
+
+    await t.tap(find.byTooltip('Фильтры'));
+    await t.pumpAndSettle();
+    expect(
+      t.widget<FilterChip>(find.widgetWithText(FilterChip, 'Комедия')).selected,
+      isTrue,
+    );
+    expect(
+      t
+          .widget<FilterChip>(find.widgetWithText(FilterChip, 'Фантастика'))
+          .selected,
+      isFalse,
+    );
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('Карточка аниме'), findsOneWidget);
+
+    await t.tap(find.text('Bones'));
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Bones'), findsOneWidget);
+    final studioSearch = find.byType(TextField).hitTestable();
+    expect(studioSearch, findsOneWidget);
+    expect(find.byTooltip('Фильтры'), findsNothing);
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(requests.last, {
+      'query': '',
+      'studio_ids': [73],
+      'offset': 0,
+    });
+    expect(find.text('Найдено по студии'), findsOneWidget);
+    expect(
+      t.getBottomLeft(studioSearch).dy,
+      lessThan(t.getTopLeft(find.text('Найдено по студии')).dy),
+    );
+
+    await t.enterText(studioSearch, 'моб');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    expect(requests.last, {
+      'query': 'моб',
+      'studio_ids': [73],
+      'offset': 0,
+    });
+    expect(find.text('Подходит по названию'), findsOneWidget);
+    expect(find.text('Найдено по студии'), findsNothing);
+    await t.tap(find.text('Подходит по названию'));
+    await t.pumpAndSettle();
+    expect(find.text('Карточка работы студии'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Bones'), findsOneWidget);
+    expect(find.text('Подходит по названию'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('Карточка аниме'), findsOneWidget);
+  });
 }

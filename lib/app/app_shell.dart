@@ -14,10 +14,12 @@ class AppShell extends StatefulWidget {
     super.key,
     this.initialTab = 0,
     this.collection = 'history',
+    this.initialSearchFilters = const {},
   });
   final CoreCall core;
   final int initialTab;
   final String collection;
+  final RecordData initialSearchFilters;
   @override
   State<AppShell> createState() => _ShellState();
 }
@@ -44,7 +46,7 @@ class _ShellState extends State<AppShell> {
     visited.add(tab);
     final pages = [
       HomePage(widget.core),
-      SearchPage(widget.core),
+      SearchPage(widget.core, initialFilters: widget.initialSearchFilters),
       LibraryPage(widget.core, widget.collection),
       const AccountPage(),
     ];
