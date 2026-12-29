@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
 import '../../shared/anime_record.dart';
-import '../../shared/widgets/anime_cover.dart';
+import '../../shared/widgets/poster_card.dart';
 import '../../shared/widgets/paged_anime_list.dart';
 import '../../shared/widgets/loading_skeleton.dart';
 import '../library/collections.dart';
@@ -26,7 +26,11 @@ class PosterShelf extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.bold, fontSize: 18),
+              ),
             ),
             TextButton(
               onPressed: () => Navigator.pushNamed(context, route),
@@ -49,21 +53,21 @@ class PosterShelf extends StatelessWidget {
         ),
         offset,
       ),
-      buildItem: (item) => _PosterCard(card(item)),
+      buildItem: (item) => PosterCard(card(item)),
       placeholder: const PosterSkeleton(),
       empty: history
           ? const SizedBox.shrink()
           : section(const Text('Нет онгоингов')),
       buildList: (count, builder) => section(
         SizedBox(
-          height: 170 + MediaQuery.textScalerOf(context).scale(16) * 4.5,
+          height: 188 + MediaQuery.textScalerOf(context).scale(16) * 4.5,
           child: ListView.separated(
             key: PageStorageKey(title),
             scrollDirection: Axis.horizontal,
             itemCount: count,
             separatorBuilder: (_, _) => const SizedBox(width: 12),
             itemBuilder: (context, index) =>
-                SizedBox(width: 110, child: builder(context, index)),
+                SizedBox(width: 128, child: builder(context, index)),
           ),
         ),
       ),
@@ -75,29 +79,4 @@ class PosterShelf extends StatelessWidget {
           )
         : items(0);
   }
-}
-
-class _PosterCard extends StatelessWidget {
-  const _PosterCard(this.item);
-  final RecordData item;
-  @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: () => Navigator.pushNamed(context, '/anime/${item['anime_id']}'),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        AnimeCover(item),
-        const SizedBox(height: 4),
-        Text(titleOf(item), maxLines: 2, overflow: TextOverflow.ellipsis),
-        if (item['save_data']?['episode'] != null)
-          Text('Серия ${item['save_data']['episode']}', maxLines: 1)
-        else if (item['anime_status']?['title'] != null)
-          Text(
-            item['anime_status']['title'],
-            maxLines: 1,
-            style: Theme.of(context).textTheme.labelMedium,
-          ),
-      ],
-    ),
-  );
 }

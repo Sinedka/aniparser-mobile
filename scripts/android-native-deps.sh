@@ -12,3 +12,5 @@ for triplet in "${@:-arm64-android}"; do
     --x-install-root="$PWD/out/vcpkg/$triplet" --x-buildtrees-root="$PWD/out/buildtrees/$triplet" \
     --x-packages-root="$PWD/out/packages/$triplet" --downloads-root="$PWD/out/downloads"
 done
+./scripts/android-ffmpeg.sh "$@"
+./scripts/android-ytdlp.sh "$@"

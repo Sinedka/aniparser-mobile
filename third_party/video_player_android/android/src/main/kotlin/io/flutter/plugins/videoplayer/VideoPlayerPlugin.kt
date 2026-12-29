@@ -44,6 +44,7 @@ class VideoPlayerPlugin
   private val videoPlayers = LongSparseArray<VideoPlayer>()
   private var flutterState: FlutterState? = null
   private var forwardBufferChannel: MethodChannel? = null
+  private var tools: PlaybackTools? = null
   private val sharedOptions = VideoPlayerOptions()
   private var nextPlayerIdentifier: Long = 1
 
@@ -74,6 +75,7 @@ class VideoPlayerPlugin
             binding.textureRegistry)
     this.flutterState = flutterState
     flutterState.startListening(this, binding.binaryMessenger)
+    tools = PlaybackTools(binding.applicationContext, binding.binaryMessenger, videoPlayers)
     forwardBufferChannel = ForwardBuffer.bind(binding.applicationContext, binding.binaryMessenger)
 
     binding.platformViewRegistry.registerViewFactory(
@@ -81,6 +83,8 @@ class VideoPlayerPlugin
   }
 
   override fun onDetachedFromEngine(binding: FlutterPluginBinding) {
+    tools?.close()
+    tools = null
     forwardBufferChannel?.setMethodCallHandler(null)
     forwardBufferChannel = null
     if (flutterState == null) {
@@ -130,6 +134,7 @@ class VideoPlayerPlugin
             videoAsset,
             playerOptions)
 
+    videoPlayer.networkRate = (videoAsset as? HttpVideoAsset)?.rate
     registerPlayerInstance(videoPlayer, id, flutterState.binaryMessenger)
     return id
   }
@@ -154,6 +159,7 @@ class VideoPlayerPlugin
             videoAsset,
             playerOptions)
 
+    videoPlayer.networkRate = (videoAsset as? HttpVideoAsset)?.rate
     registerPlayerInstance(videoPlayer, id, flutterState.binaryMessenger)
     return TexturePlayerIds(id, handle.id())
   }
@@ -203,6 +209,7 @@ class VideoPlayerPlugin
 
   override fun dispose(playerId: Long) {
     val player = getPlayer(playerId)
+    tools?.cancelPreload()
     player.dispose()
     videoPlayers.remove(playerId)
   }

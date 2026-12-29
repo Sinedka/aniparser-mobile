@@ -21,6 +21,7 @@ import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
@@ -28,6 +29,8 @@ class MainActivity : FlutterActivity() {
     private var bound = false
     private var ready = false
     private lateinit var channel: MethodChannel
+    private var offlineMode: OfflineMode? = null
+    private var videoExport: VideoExport? = null
     private var pipChannel: MethodChannel? = null
     private var playerScreenChannel: MethodChannel? = null
     private var playerSettingsChannel: MethodChannel? = null
@@ -78,6 +81,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        offlineMode = OfflineMode(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        videoExport = VideoExport(this, flutterEngine.dartExecutor.binaryMessenger)
         playerScreenChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/player_screen")
         playerScreenChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -95,30 +100,15 @@ class MainActivity : FlutterActivity() {
         val playerSettings = getSharedPreferences("aniparser_player", Context.MODE_PRIVATE)
         playerSettingsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/player_settings")
         playerSettingsChannel?.setMethodCallHandler { call, result ->
-            when (call.method) {
-                "get" -> result.success(mapOf(
-                    "autoNext" to playerSettings.getBoolean("auto_next", true),
-                    "opening" to playerSettings.getString("opening_skip", "automatic"),
-                    "seekSeconds" to playerSettings.getInt("double_tap_seek_seconds", 10),
-                ))
-                "set" -> {
-                    val autoNext = call.argument<Boolean>("autoNext")
-                    val opening = call.argument<String>("opening")
-                    val seekSeconds = call.argument<Int>("seekSeconds")
-                    if (autoNext == null || opening !in listOf("automatic", "manual", "disabled") ||
-                        seekSeconds == null || seekSeconds !in listOf(5, 10, 15, 30)
-                    ) {
-                        result.error("invalid_player_settings", "Unsupported player settings", null)
-                    } else {
-                        playerSettings.edit()
-                            .putBoolean("auto_next", autoNext)
-                            .putString("opening_skip", opening)
-                            .putInt("double_tap_seek_seconds", seekSeconds)
-                            .apply()
-                        result.success(null)
-                    }
-                }
-                else -> result.notImplemented()
+            if (call.method != "get") {
+                result.notImplemented()
+            } else {
+                val legacySettings = playerSettings.all
+                result.success(buildMap {
+                    legacySettings["auto_next"]?.let { put("autoNext", it) }
+                    legacySettings["opening_skip"]?.let { put("opening", it) }
+                    legacySettings["double_tap_seek_seconds"]?.let { put("seekSeconds", it) }
+                }.takeIf { it.isNotEmpty() })
             }
         }
         pipChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/player_pip")
@@ -139,7 +129,32 @@ class MainActivity : FlutterActivity() {
         }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/ipc")
         channel.setMethodCallHandler { call, result ->
-            if (call.method != "endpoint") {
+            if (call.method == "startDownloads") {
+                try {
+                    startForegroundService(Intent(this, CoreService::class.java))
+                    result.success(null)
+                } catch (e: RuntimeException) {
+                    result.error("downloads", "Не удалось запустить загрузку. ${e.message}", null)
+                    return@setMethodCallHandler
+                }
+                if (Build.VERSION.SDK_INT >= 33 && call.arguments == true &&
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    val prefs = getPreferences(MODE_PRIVATE)
+                    if (!prefs.getBoolean("askedNotifications", false)) {
+                        prefs.edit().putBoolean("askedNotifications", true).apply()
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 71)
+                    }
+                }
+            } else if (call.method == "downloadStorage") {
+                val disk = android.os.StatFs(filesDir.path)
+                result.success(mapOf(
+                    "free" to disk.availableBytes, "total" to disk.totalBytes,
+                    "version" to packageManager.getPackageInfo(packageName, 0).versionName, "sdk" to Build.VERSION.SDK_INT,
+                ))
+            } else if (call.method == "downloadIndex") {
+                result.success(File(filesDir, "mobile-downloads.json").absolutePath)
+            } else if (call.method != "endpoint") {
                 result.notImplemented()
             } else if (ready) {
                 result.success(CoreService.endpoint(this))
@@ -184,7 +199,19 @@ class MainActivity : FlutterActivity() {
         pipChannel?.invokeMethod("modeChanged", inPip)
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == VideoExport.REQUEST) {
+            videoExport?.picked(resultCode, data)
+        } else {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        offlineMode?.close()
+        offlineMode = null
+        videoExport?.close()
+        videoExport = null
         playerScreenChannel?.setMethodCallHandler(null)
         playerScreenChannel = null
         window.clearFlags(FLAG_KEEP_SCREEN_ON)

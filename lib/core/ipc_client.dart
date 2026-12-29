@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'core_api.dart';
+import 'failure_message.dart';
 
 class IpcClient {
   const IpcClient(this.endpoint);
@@ -15,27 +16,38 @@ class IpcClient {
     RecordData args = const {},
     Future<void> Function(RecordData)? onCached,
   ]) async {
-    final socket = await Socket.connect(
-      InternetAddress(endpoint, type: InternetAddressType.unix),
-      0,
-      timeout: const Duration(seconds: 5),
-    );
+    final Socket socket;
+    try {
+      socket = await Socket.connect(
+        InternetAddress(endpoint, type: InternetAddressType.unix),
+        0,
+        timeout: const Duration(seconds: 5),
+      );
+    } on SocketException catch (error) {
+      throw CoreFailure('IPC: ${error.message}', null);
+    }
     RecordData? cached;
     try {
       socket.writeln(jsonEncode({'id': 1, 'method': method, ...args}));
-      await socket.flush();
+      await socket.flush().timeout(const Duration(seconds: 5));
       final lines = socket
           .cast<List<int>>()
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .timeout(const Duration(seconds: 60));
       await for (final line in lines) {
-        final reply = jsonDecode(line) as RecordData;
+        final reply = jsonDecode(line);
+        if (reply is! RecordData || reply['ok'] is! bool) {
+          throw const FormatException('Invalid IPC response');
+        }
         if (reply['id'] != 1)
           throw const FormatException('Unexpected IPC reply ID');
         if (reply['ok'] != true) {
           if (cached != null) return cached;
-          throw StateError(reply['error']?.toString() ?? 'Ошибка ядра');
+          throw CoreFailure(
+            reply['error']?.toString() ?? 'Ошибка ядра',
+            (reply['status'] as num?)?.toInt(),
+          );
         }
         if (reply['refreshing'] != true) return reply;
         // An initial empty search/feed is also sent on a cold cache miss.
@@ -49,6 +61,12 @@ class IpcClient {
         }
       }
       throw const SocketException('Ядро закрыло IPC-соединение');
+    } on SocketException catch (error) {
+      if (cached != null) return cached;
+      throw CoreFailure('IPC: ${error.message}', null);
+    } on FormatException {
+      if (cached != null) return cached;
+      rethrow;
     } on IOException {
       if (cached != null) return cached;
       rethrow;
@@ -81,8 +99,14 @@ class IpcClient {
     switch (method) {
       case 'hello':
         return request('hello');
+      case 'appSettings':
+        return request('getAppSettings');
+      case 'updateAppSettings':
+        return request('updateAppSettings', args);
       case 'feed':
         return load('subscribeFeed', {}, (reply) => reply['feed']['schedule']);
+      case 'genres':
+        return (await request('getGenres'))['genres'];
       case 'search':
       case 'searchPage':
         return load('subscribeSearch', {
@@ -102,6 +126,7 @@ class IpcClient {
               'types',
               'season',
               'genres',
+              'studio_ids',
               'min_rating',
               'max_rating',
               'to_year',
@@ -162,6 +187,8 @@ class IpcClient {
         return (await request('${add ? 'add' : 'remove'}$suffix', animeId))[add
             ? 'added'
             : 'removed'];
+      case 'savedProgress':
+        return (await request('getAnimeSaveData', animeId))['save_data'];
       case 'progress':
         return (await request('updateAnimeSaveData', {
           ...animeId,
@@ -174,8 +201,21 @@ class IpcClient {
         return (await request('getVideoOptions', {
           'iframe': args['iframe'],
         }))['qualities'];
-      case 'anilibria':
-        return request('getAnilibriaVideos', animeId);
+      case 'listDownloads':
+        return (await request(method))['files'];
+      case 'downloadVideos':
+        return (await request(method, {
+          ...animeId,
+          'player': args['player'],
+          'dubber': args['dubber'],
+          'episodes': args['episodes'],
+          if (args['sequential'] == true) 'sequential': true,
+        }))['job_id'];
+      case 'removeDownload':
+        return request(method, {...animeId, 'path': args['path']});
+      case 'interruptDownload':
+      case 'getDownloadStatus':
+        return request(method, {'job_id': args['job_id']});
       default:
         throw UnsupportedError('Unknown core operation: $method');
     }

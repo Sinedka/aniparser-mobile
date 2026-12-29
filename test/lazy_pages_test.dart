@@ -4,6 +4,7 @@ import 'package:aniparser_mobile/core/core_api.dart';
 import 'package:aniparser_mobile/features/library/library_page.dart';
 import 'package:aniparser_mobile/features/search/catalog_filter_sheet.dart';
 import 'package:aniparser_mobile/features/search/search_page.dart';
+import 'package:aniparser_mobile/shared/widgets/anime_summary_card.dart';
 import 'package:aniparser_mobile/shared/widgets/loading_skeleton.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -40,6 +41,78 @@ void main() {
     expect(find.text('Обновлённый тайтл'), findsOneWidget);
     expect(find.byType(RowSkeleton), findsNothing);
     expect(offsets, [0]);
+  });
+
+  testWidgets('Library cards open and swiping left removes from one list', (
+    t,
+  ) async {
+    final changes = <RecordData>[];
+    var inHistory = true;
+    var failRemoval = true;
+    final item = {
+      'anime_id': 7,
+      'anime': {
+        'title': 'Тайтл из списка',
+        'type': {'name': 'Сериал'},
+        'year': 2024,
+      },
+      'save_data': {'episode': '3', 'time': 360},
+    };
+    await t.pumpWidget(
+      MaterialApp(
+        routes: {
+          '/anime/7': (_) => const Scaffold(body: Text('Карточка аниме')),
+        },
+        home: Scaffold(
+          body: LibraryPage((method, args) async {
+            if (method == 'change') {
+              changes.add(args);
+              if (failRemoval) throw StateError('Ошибка записи');
+              inHistory = false;
+              return true;
+            }
+            expect(method, 'collection');
+            return args['collection'] == 'favorites' || inHistory ? [item] : [];
+          }, 'history'),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.byType(AnimeSummaryCard), findsOneWidget);
+    expect(find.text('Сериал · 2024'), findsOneWidget);
+    expect(find.text('Серия 3 · 6 мин'), findsOneWidget);
+
+    await t.tap(find.text('Тайтл из списка'));
+    await t.pumpAndSettle();
+    expect(find.text('Карточка аниме'), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+
+    final row = find.byKey(const ValueKey(('history', 7)));
+    await t.drag(row, const Offset(500, 0));
+    await t.pumpAndSettle();
+    expect(changes, isEmpty);
+
+    await t.drag(row, const Offset(-500, 0));
+    await t.pumpAndSettle();
+    expect(changes, [
+      {'collection': 'history', 'id': 7, 'add': false},
+    ]);
+    expect(find.text('Тайтл из списка'), findsOneWidget);
+    expect(find.textContaining('Не удалось убрать аниме'), findsOneWidget);
+
+    failRemoval = false;
+    await t.drag(row, const Offset(-500, 0));
+    await t.pumpAndSettle();
+    expect(changes, [
+      {'collection': 'history', 'id': 7, 'add': false},
+      {'collection': 'history', 'id': 7, 'add': false},
+    ]);
+    expect(find.text('Пока пусто'), findsOneWidget);
+
+    await t.tap(find.text('Избранное'));
+    await t.pumpAndSettle();
+    expect(find.text('Тайтл из списка'), findsOneWidget);
   });
 
   testWidgets('Search appends near the end and retries the failed offset', (
@@ -156,7 +229,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: SearchPage((method, args) async {
-            if (method == 'search') return [];
+            if (method == 'search' || method == 'genres') return [];
             expect(method, 'searchPage');
             exclusions.add(args['exclude_collections']);
             final offset = args['offset'] as int;
@@ -206,6 +279,77 @@ void main() {
       ['watching', 'completed'],
     ]);
     expect(find.text('Ещё не просмотрено'), findsOneWidget);
+  });
+
+  testWidgets('Catalog loads genres and applies their IDs to a title search', (
+    t,
+  ) async {
+    var genreLoads = 0;
+    final searches = <RecordData>[];
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SearchPage((method, args) async {
+            if (method == 'genres') {
+              if (++genreLoads == 1) throw StateError('Ошибка сети');
+              return [
+                {'title': 'Музыка', 'value': 12},
+                {'title': 'Мистика', 'value': 48},
+              ];
+            }
+            expect(method, 'search');
+            searches.add(args);
+            return [];
+          }),
+        ),
+      ),
+    );
+    await t.enterText(find.byType(TextField), 'аниме');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+
+    final sheet = find.byType(CatalogFilterSheet);
+    final scroll = find
+        .descendant(of: sheet, matching: find.byType(Scrollable))
+        .first;
+    Future<void> openFilters() async {
+      await t.tap(find.byTooltip('Фильтры'));
+      await t.pumpAndSettle();
+    }
+
+    await openFilters();
+    await t.tap(find.text('Жанры'));
+    await t.pumpAndSettle();
+    final retry = find.widgetWithText(TextButton, 'Повторить');
+    await t.scrollUntilVisible(retry, 150, scrollable: scroll);
+    expect(find.text('Не удалось загрузить жанры'), findsOneWidget);
+    await t.tap(retry);
+    await t.pumpAndSettle();
+    final music = find.widgetWithText(FilterChip, 'Музыка');
+    final mystery = find.widgetWithText(FilterChip, 'Мистика');
+    await t.scrollUntilVisible(music, 100, scrollable: scroll);
+    await t.tap(music);
+    final genreField = find.widgetWithText(TextField, 'Найти жанр');
+    await t.enterText(genreField, 'мист');
+    await t.pumpAndSettle();
+    expect(music, findsNothing);
+    await t.tap(mystery);
+    await t.tap(find.text('Применить'));
+    await t.pumpAndSettle();
+    expect(searches.last, {
+      'query': 'аниме',
+      'genres': ['12', '48'],
+      'offset': 0,
+    });
+
+    await openFilters();
+    await t.scrollUntilVisible(music, 150, scrollable: scroll);
+    expect(t.widget<FilterChip>(music).selected, isTrue);
+    expect(genreLoads, 2);
+    await t.tap(find.text('Сбросить'));
+    await t.tap(find.text('Применить'));
+    await t.pumpAndSettle();
+    expect(searches.last, {'query': 'аниме', 'offset': 0});
   });
 
   testWidgets('Late library response cannot replace the selected collection', (

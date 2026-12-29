@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
+import '../../core/failure_message.dart';
 import '../library/collections.dart';
 
 const _sortOptions = {
@@ -32,30 +33,13 @@ const _catalogOptions = {
     'Сезон выхода',
     {'winter': 'Зима', 'spring': 'Весна', 'summer': 'Лето', 'autumn': 'Осень'},
   ),
-  'genres': (
-    'Жанры',
-    {
-      'ekshen': 'Экшен',
-      'priklyucheniya': 'Приключения',
-      'komediya': 'Комедия',
-      'drama': 'Драма',
-      'romantika': 'Романтика',
-      'fantastika': 'Фантастика',
-      'fentezi': 'Фэнтези',
-      'detektiv': 'Детектив',
-      'triller': 'Триллер',
-      'ugasy': 'Ужасы',
-      'povsednevnost': 'Повседневность',
-      'isekai': 'Исекай',
-      'sport': 'Спорт',
-    },
-  ),
 };
 
 class CatalogFilterSheet extends StatefulWidget {
-  const CatalogFilterSheet(this.initial, {super.key});
+  const CatalogFilterSheet(this.initial, {required this.loadGenres, super.key});
 
   final RecordData initial;
+  final Future<Map<String, String>> Function() loadGenres;
 
   @override
   State<CatalogFilterSheet> createState() => _CatalogFilterSheetState();
@@ -66,11 +50,14 @@ class _CatalogFilterSheetState extends State<CatalogFilterSheet> {
   late final year = TextEditingController(
     text: widget.initial['to_year']?.toString(),
   );
+  Future<Map<String, String>>? genres;
+  final genreSearch = TextEditingController();
   bool invalidYear = false;
 
   @override
   void dispose() {
     year.dispose();
+    genreSearch.dispose();
     super.dispose();
   }
 
@@ -91,6 +78,7 @@ class _CatalogFilterSheetState extends State<CatalogFilterSheet> {
 
   void reset() {
     year.clear();
+    genreSearch.clear();
     setState(() {
       invalidYear = false;
       draft.clear();
@@ -103,32 +91,48 @@ class _CatalogFilterSheetState extends State<CatalogFilterSheet> {
     final ascending = draft['sort_forward'] as bool? ?? sort == 'title';
     final minRating = draft['min_rating'] as int? ?? 0;
     final maxRating = draft['max_rating'] as int? ?? 10;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final compact = MediaQuery.sizeOf(context).height - keyboard < 260;
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      padding: EdgeInsets.only(bottom: keyboard),
       child: FractionallySizedBox(
-        heightFactor: .88,
+        heightFactor: compact ? 1 : .88,
         child: SafeArea(
           top: false,
           child: Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Фильтры каталога',
-                        style: Theme.of(context).textTheme.titleLarge,
+              if (!compact)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Фильтры каталога',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
                       ),
-                    ),
-                    TextButton(onPressed: reset, child: const Text('Сбросить')),
-                  ],
+                      TextButton(
+                        onPressed: reset,
+                        child: const Text('Сбросить'),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
               Expanded(
+                key: const ValueKey('catalog-filter-list'),
                 child: ListView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   children: [
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: _heading('Жанры'),
+                      initiallyExpanded: widget.initial.containsKey('genres'),
+                      children: [Builder(builder: (_) => _genreFilter())],
+                    ),
+                    const SizedBox(height: 16),
                     _heading('Сортировка'),
                     Wrap(
                       spacing: 8,
@@ -212,21 +216,31 @@ class _CatalogFilterSheetState extends State<CatalogFilterSheet> {
                   ],
                 ),
               ),
-              if (invalidYear)
+              if (invalidYear && !compact)
                 Text(
                   'Введите год четырьмя цифрами',
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: apply,
-                    child: const Text('Применить'),
+              if (compact && keyboard > 0)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: () => FocusScope.of(context).unfocus(),
+                    icon: const Icon(Icons.keyboard_hide_outlined),
+                    label: const Text('Скрыть клавиатуру'),
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: apply,
+                      child: const Text('Применить'),
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
@@ -236,6 +250,49 @@ class _CatalogFilterSheetState extends State<CatalogFilterSheet> {
 
   Widget _heading(String label) =>
       Text(label, style: Theme.of(context).textTheme.titleMedium);
+
+  Widget _genreFilter() => FutureBuilder(
+    future: genres ??= widget.loadGenres(),
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const LinearProgressIndicator(semanticsLabel: 'Загрузка жанров');
+      }
+      if (snapshot.hasError) {
+        return ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Не удалось загрузить жанры'),
+          subtitle: Text(failureMessage(snapshot.error, 'Попробуйте ещё раз.')),
+          trailing: TextButton(
+            onPressed: () => setState(() => genres = null),
+            child: const Text('Повторить'),
+          ),
+        );
+      }
+      final options = snapshot.requireData;
+      if (options.isEmpty) return const Text('Нет жанров');
+      final query = genreSearch.text.trim().toLowerCase();
+      final matches = {
+        for (final option in options.entries)
+          if (option.value.toLowerCase().contains(query))
+            option.key: option.value,
+      };
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: genreSearch,
+            decoration: const InputDecoration(labelText: 'Найти жанр'),
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 8),
+          if (matches.isEmpty)
+            const Text('Жанры не найдены')
+          else
+            _filterOptions('genres', matches),
+        ],
+      );
+    },
+  );
 
   Widget _filterOptions(String key, Map<String, String> options) {
     final selected = draft[key] as List<String>? ?? const [];

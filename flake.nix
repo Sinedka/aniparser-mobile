@@ -53,14 +53,18 @@
               androidComposition.androidsdk
               libcpr
               nlohmann_json
+              curl.bin
               curl.dev
               vcpkg
               perl
               zip
               unzip
               cmake
+              gnumake
               ninja
               pkg-config
+              patch
+              xz
               nixfmt
             ];
 

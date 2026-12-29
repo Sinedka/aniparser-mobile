@@ -21,6 +21,7 @@ internal class HttpVideoAsset(
     private val httpHeaders: Map<String, String>,
     private val userAgent: String?
 ) : VideoAsset(assetUrl) {
+  val rate = NetworkRate()
   override val mediaItem: MediaItem
     get() {
       val builder = MediaItem.Builder().setUri(assetUrl)
@@ -56,7 +57,8 @@ internal class HttpVideoAsset(
       initialFactory: DefaultHttpDataSource.Factory
   ): MediaSource.Factory {
     unstableUpdateDataSourceFactory(initialFactory, httpHeaders, userAgent)
-    val dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(context, initialFactory)
+    initialFactory.setTransferListener(rate)
+    val dataSourceFactory = DefaultDataSource.Factory(context, EpisodeCache.factory(context, initialFactory, false))
     return DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
   }
 

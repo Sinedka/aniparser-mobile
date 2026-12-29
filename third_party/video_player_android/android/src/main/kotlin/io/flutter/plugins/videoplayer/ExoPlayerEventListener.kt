@@ -109,7 +109,7 @@ internal abstract class ExoPlayerEventListener(
       exoPlayer.seekToDefaultPosition()
       exoPlayer.prepare()
     } else {
-      events.onError("VideoError", "Video player had error $error", null)
+      events.onError("VideoError", "Video player had error ${error.errorCodeName} $error", null)
     }
   }
 
