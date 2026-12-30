@@ -1,0 +1,7 @@
+[Unit]
+Description=Renew AniParser website and owner TLS certificates
+After=network-online.target nginx.service
+[Service]
+Type=oneshot
+ExecStart=/opt/core-certbot/bin/certbot renew --cert-name aniparser-web --quiet --deploy-hook "/usr/bin/systemctl reload nginx"
+ExecStart=/opt/core-certbot/bin/certbot renew --cert-name aniparser-panel --quiet --deploy-hook "/usr/bin/systemctl reload nginx"

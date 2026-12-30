@@ -1,0 +1,8 @@
+[Unit]
+Description=Check AniParser website and owner certificates
+[Timer]
+OnCalendar=*-*-* 06,18:15:00 UTC
+RandomizedDelaySec=30min
+Persistent=true
+[Install]
+WantedBy=timers.target

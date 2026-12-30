@@ -1,0 +1,43 @@
+<!doctype html><html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Управление · AniParser</title><link rel="icon" href="/shared/logo.svg">
+<link rel="stylesheet" href="/shared/base.css"><link rel="stylesheet" href="/panel.css?v=2"><script defer src="/panel.js"></script>
+</head><body>
+<header><a class="brand" href="https://aniparser.site"><img src="/shared/logo.svg" alt="">AniParser</a><button class="sub" id="logout" hidden>Выйти</button></header>
+<main>
+<section id="gate">
+<form id="signin">
+
+<div class="inside">
+<h1>Панель владельца</h1>
+<p>Управление аккаунтами AniParser</p>
+<label>Ключ доступа<input type="password" id="password" autocomplete="current-password" maxlength="160" required></label>
+<button>Войти</button><p class="error" role="alert" id="loginError"></p>
+</div></form></section>
+<section hidden id="app">
+<div class="line"><h1>Обзор</h1><button class="sub" id="refresh">Обновить</button></div>
+<div id="stats"></div><div id="service"></div>
+<section class="box">
+<div class="line"><h2>Аккаунты</h2><span id="found"></span></div>
+<div class="filters"><input id="query" type="search" placeholder="Поиск по почте, имени или @username" aria-label="Поиск аккаунтов">
+<select id="filter" aria-label="Фильтр аккаунтов"><option value="all">Все аккаунты</option><option value="live">С активной сессией</option><option value="blocked">Заблокированные</option><option value="unverified">Без подтверждения почты</option></select></div>
+<div id="users"></div>
+<div class="line pages"><button class="sub" id="prev">Назад</button><span id="page"></span><button class="sub" id="next">Далее</button></div>
+</section>
+<section class="box"><h2>Последние действия</h2><div id="audit"></div></section>
+</section>
+<p id="error" class="error" role="alert"></p>
+</main>
+<dialog id="detail">
+<div class="line"><h2>Аккаунт</h2><button class="sub" id="close" aria-label="Закрыть">✕</button></div>
+<strong id="email"></strong><p id="created"></p>
+<form id="profile">
+<label>Отображаемое имя<input required maxlength="48" id="display"></label>
+<label>Имя пользователя<input required minlength="3" maxlength="24" pattern="[a-zA-Z0-9_]{3,24}" id="handle" title="От 3 до 24 латинских букв, цифр или знаков _"></label>
+<label id="photo"><input type="checkbox" id="removeAvatar"> Удалить фото профиля</label>
+<button>Сохранить профиль</button></form>
+<h3>Активные устройства</h3><div id="devices"></div>
+<div class="actions"><button id="revoke" class="sub">Завершить все сеансы</button><button id="block"></button></div>
+<p class="error" id="detailError" role="alert"></p>
+</dialog>
+</body></html>

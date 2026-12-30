@@ -1,0 +1,42 @@
+.defs{position:absolute;width:0;height:0}
+.wrap,nav{width:min(1160px,88%);margin:auto}
+nav,.heading,.links,.links a,.git,#core,footer{display:flex;align-items:center}
+nav{height:80px;gap:36px;font-weight:650;font-size:15px}
+.brand{margin-right:auto}
+.git{gap:9px;border:1px solid #383838;padding:9px 16px;border-radius:13px}
+.navlink{color:#ccc}
+.navlink:hover,.git:hover,.links a:hover,footer a:hover{color:var(--green)}
+.hero{text-align:center;border-block:1px solid #202020;background:#101010}
+.hero .wrap{padding:68px 0}
+h1{font-size:clamp(60px,6.35vw,94px);font-weight:800;letter-spacing:-.06em;line-height:1.04}
+h1 span,.links a:first-child{color:var(--green)}
+.hero p{font-size:clamp(17px,1.35vw,21px);margin:24px auto 32px;max-width:620px;color:#dadcdb;line-height:1.58}
+.hero a{padding:15px 24px}
+#apps{padding:42px 0 55px}
+h2{font-size:clamp(30px,3vw,42px)}
+.cards{display:grid;grid-template-columns:repeat(2,1fr);gap:22px;margin-top:27px}
+article{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:22px;background:#141414;padding:32px}
+.heading{gap:17px}
+.icon{display:grid;place-items:center;width:58px;height:58px;border-radius:17px;background:#0e2b19;color:var(--green)}
+.icon svg{width:30px;height:30px}
+h3{font-size:26px;margin-bottom:4px}
+small{font-size:14px;color:var(--muted)}
+article p,#core p{line-height:1.7;color:#bdbdbd;margin:22px 0 26px}
+.links{margin-top:auto;gap:26px;border-top:1px solid var(--line);padding-top:22px;flex-wrap:wrap}
+.links a{gap:8px;font-weight:700}
+.links a:first-child:hover{text-decoration:underline}
+#core,footer{padding:46px 0;border-top:1px solid var(--line);justify-content:space-between;gap:30px}
+#core h2{font-size:30px}
+#core p{max-width:660px;margin:12px 0 0}
+#core a{white-space:nowrap}
+footer{padding:25px 0;color:var(--muted);font-size:14px}
+@media(max-width:850px){.cards{grid-template-columns:1fr}nav{gap:20px}#core{align-items:flex-start;flex-direction:column}}
+@media(max-width:660px){
+nav{height:66px}.navlink{display:none}.brand{font-size:21px}.brand img{width:32px}.git{font-size:14px;padding:8px 12px}
+.hero .wrap{padding:42px 0}
+h1{font-size:clamp(41px,11vw,62px)}
+.hero p{width:100%;margin:16px 0 24px;font-size:16px}
+#apps{padding:40px 0}.cards{margin-top:20px;gap:16px}
+article{padding:21px}.links{font-size:14px;gap:16px}.heading{gap:12px}.icon{width:44px;height:46px;border-radius:12px}.icon svg{width:24px}
+h3{font-size:clamp(18px,5vw,25px)}article p,#core p{font-size:15px}#core{padding:34px 0;gap:20px}footer{font-size:12px;gap:6px}
+}
