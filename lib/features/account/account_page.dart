@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/widgets/quick_links.dart';
 import '../../core/core_api.dart';
 import '../../core/failure_message.dart';
+import 'profile_editor.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage(
@@ -23,6 +25,34 @@ class AccountPage extends StatefulWidget {
 class _AccountState extends State<AccountPage> {
   final email = TextEditingController(), password = TextEditingController();
   RecordData state = {};
+  RecordData options = {};
+  bool visible = false;
+  Future<void> loadOptions() async {
+    try {
+      final data = await widget.core('getAuthProviders', {});
+      if (mounted && data is RecordData) setState(() => options = data);
+    } catch (_) {
+      /* Offline login screen still supports local navigation. */
+    }
+  }
+
+  Future<void> editProfile() async {
+    final result = await Navigator.push<RecordData>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            ProfileEditor(widget.core, state['profile'] ?? <String, dynamic>{}),
+      ),
+    );
+    if (mounted && result != null) {
+      generation++;
+      setState(() {
+        state = result;
+        message = null;
+      });
+    }
+  }
+
   bool busy = false,
       signup = false,
       merge = true,
@@ -35,13 +65,17 @@ class _AccountState extends State<AccountPage> {
   void initState() {
     super.initState();
     refresh();
+    loadOptions();
     timer = Timer.periodic(const Duration(seconds: 5), (_) => refresh());
   }
 
   @override
   void didUpdateWidget(AccountPage old) {
     super.didUpdateWidget(old);
-    if (widget.active && !old.active) refresh();
+    if (widget.active && !old.active) {
+      refresh();
+      loadOptions();
+    }
   }
 
   Future<void> refresh() async {
@@ -76,14 +110,56 @@ class _AccountState extends State<AccountPage> {
       message = null;
     });
     try {
+      if (method == 'beginOAuth') {
+        if (!form) {
+          final choice = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('Перенести библиотеку?'),
+              content: const Text(
+                'При первом входе объединим историю и списки с аккаунтом. Локальная копия останется на устройстве.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Без переноса'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('Перенести'),
+                ),
+              ],
+            ),
+          );
+          if (choice == null || !mounted) return;
+          merge = choice;
+        }
+        final start = await widget.core(method, args);
+        if (!mounted) return;
+        final code = await const MethodChannel('aniparser/ipc')
+            .invokeMapMethod<String, String>('openOAuth', start['url'])
+            .timeout(const Duration(minutes: 5));
+        if (code == null) {
+          message = 'Вход отменён.';
+          return;
+        }
+        method = 'finishOAuth';
+        args = {...code, 'merge': merge};
+      }
       final result = await widget.core(method, args);
       if (!mounted) return;
       state = result as RecordData;
-      if (['login', 'register', 'logout'].contains(method)) {
+      if (['login', 'register', 'finishOAuth', 'logout'].contains(method)) {
+        visible = false;
         password.clear();
         email.clear();
         form = false;
         widget.onProfile();
+        if (method == 'register' ||
+            (method == 'finishOAuth' &&
+                state['profile']?['username'] == null)) {
+          await editProfile();
+        }
       }
       if (method.startsWith('request'))
         message =
@@ -92,10 +168,13 @@ class _AccountState extends State<AccountPage> {
       if (!mounted) return;
       message = switch (e is CoreFailure ? e.status : null) {
         429 => 'Слишком много попыток. Попробуйте чуть позже.',
+        501 when method == 'beginOAuth' => 'Этот способ входа пока недоступен.',
         501 => 'Восстановление по почте пока недоступно.',
         503 => 'Не удалось открыть защищённое хранилище.',
         400 when method == 'register' =>
           'Проверьте адрес и пароль. Возможно, аккаунт уже создан.',
+        400 when method == 'finishOAuth' =>
+          'Не удалось подтвердить вход. Повторите попытку.',
         400 || 401 => 'Проверьте адрес и пароль.',
         _ => 'Не удалось связаться с сервисом. Проверьте подключение.',
       };
@@ -107,8 +186,8 @@ class _AccountState extends State<AccountPage> {
   String date(BuildContext context, int? t) {
     if (t == null || t == 0) return 'Ещё не выполнялась';
     final d = DateTime.fromMillisecondsSinceEpoch(t * 1000);
-    final local = MaterialLocalizations.of(context);
-    return '${local.formatShortDate(d)}, ${local.formatTimeOfDay(TimeOfDay.fromDateTime(d), alwaysUse24HourFormat: true)}';
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${two(d.day)}.${two(d.month)}.${d.year} · ${two(d.hour)}:${two(d.minute)}';
   }
 
   Widget panel(BuildContext context) {
@@ -138,7 +217,12 @@ class _AccountState extends State<AccountPage> {
             if (signed) ...[
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.sync),
+                leading: Icon(
+                  state['status'] == 'synced'
+                      ? Icons.cloud_done_outlined
+                      : Icons.sync,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
                 title: Text(status),
                 subtitle: Text(
                   'Последняя синхронизация\n${date(context, state['last_sync'])}',
@@ -147,7 +231,12 @@ class _AccountState extends State<AccountPage> {
               FilledButton.icon(
                 onPressed: busy ? null : () => action('syncNow'),
                 icon: const Icon(Icons.refresh),
-                label: const Text('Синхронизировать сейчас'),
+                label: Text(
+                  MediaQuery.sizeOf(context).width < 360
+                      ? 'Синхронизировать'
+                      : 'Синхронизировать сейчас',
+                  textAlign: TextAlign.center,
+                ),
               ),
               if (state['smtp'] == true && state['verified'] != true)
                 TextButton(
@@ -186,77 +275,131 @@ class _AccountState extends State<AccountPage> {
                 onPressed: busy ? null : () => action('logout'),
                 child: const Text('Выйти из аккаунта'),
               ),
-            ] else if (!form) ...[
-              FilledButton(
-                onPressed: () => setState(() {
-                  form = true;
-                  signup = false;
-                }),
-                child: const Text('Войти'),
-              ),
-              TextButton(
-                onPressed: () => setState(() {
-                  form = true;
-                  signup = true;
-                }),
-                child: const Text('Создать аккаунт'),
-              ),
             ] else ...[
-              TextField(
-                controller: email,
-                keyboardType: TextInputType.emailAddress,
-                autocorrect: false,
-                decoration: const InputDecoration(
-                  labelText: 'Электронная почта',
+              for (final provider in ['google', 'github'])
+                if ((options['providers'] as List?)?.contains(provider) == true)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                      onPressed: busy
+                          ? null
+                          : () => action('beginOAuth', {'provider': provider}),
+                      label: Text(
+                        provider == 'google'
+                            ? 'Продолжить с Google'
+                            : 'Продолжить с GitHub',
+                      ),
+                    ),
+                  ),
+              if (!form) ...[
+                FilledButton(
+                  onPressed: () => setState(() {
+                    form = true;
+                    signup = false;
+                  }),
+                  child: const Text('Войти'),
                 ),
-              ),
-              TextField(
-                controller: password,
-                obscureText: true,
-                enableSuggestions: false,
-                autocorrect: false,
-                decoration: const InputDecoration(
-                  labelText: 'Пароль',
-                  helperText: 'От 8 до 72 байт',
+                TextButton(
+                  onPressed: () => setState(() {
+                    form = true;
+                    signup = true;
+                  }),
+                  child: const Text('Создать аккаунт'),
                 ),
-              ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Объединить с локальной библиотекой'),
-                subtitle: const Text(
-                  'При первом переносе. Локальная копия останется на устройстве.',
+              ] else ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        signup ? 'Регистрация' : 'Вход по почте',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Закрыть',
+                      onPressed: busy
+                          ? null
+                          : () => setState(() {
+                              form = false;
+                              password.clear();
+                              message = null;
+                            }),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
                 ),
-                value: merge,
-                onChanged: (v) => setState(() => merge = v == true),
-              ),
-              FilledButton(
-                onPressed: busy
-                    ? null
-                    : () => action(signup ? 'register' : 'login', {
-                        'email': email.text.trim(),
-                        'password': password.text,
-                        'merge': merge,
-                      }),
-                child: Text(signup ? 'Зарегистрироваться' : 'Войти'),
-              ),
-              if (!signup)
+                const SizedBox(height: 8),
+                TextField(
+                  controller: email,
+                  keyboardType: TextInputType.emailAddress,
+                  autocorrect: false,
+                  decoration: const InputDecoration(
+                    labelText: 'Электронная почта',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: password,
+                  obscureText: !visible,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    suffixIcon: IconButton(
+                      tooltip: visible ? 'Скрыть пароль' : 'Показать пароль',
+                      onPressed: () => setState(() => visible = !visible),
+                      icon: Icon(
+                        visible
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                      ),
+                    ),
+                    labelText: 'Пароль',
+                    helperText: signup ? 'Минимум 8 символов' : null,
+                  ),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Перенести библиотеку'),
+                  subtitle: const Text('Копия останется на устройстве.'),
+                  value: merge,
+                  onChanged: (v) => setState(() => merge = v == true),
+                ),
+                FilledButton(
+                  onPressed: busy
+                      ? null
+                      : () => action(signup ? 'register' : 'login', {
+                          'email': email.text.trim(),
+                          'password': password.text,
+                          'merge': merge,
+                        }),
+                  child: Text(signup ? 'Зарегистрироваться' : 'Войти'),
+                ),
+                if (!signup && options['smtp'] == true)
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => action('requestPasswordReset', {
+                            'email': email.text.trim(),
+                          }),
+                    child: const Text('Забыли пароль?'),
+                  ),
                 TextButton(
                   onPressed: busy
                       ? null
-                      : () => action('requestPasswordReset', {
-                          'email': email.text.trim(),
+                      : () => setState(() {
+                          signup = !signup;
+                          message = null;
                         }),
-                  child: const Text('Забыли пароль?'),
+                  child: Text(signup ? 'Уже есть аккаунт' : 'Создать аккаунт'),
                 ),
-              TextButton(
-                onPressed: busy
-                    ? null
-                    : () => setState(() {
-                        signup = !signup;
-                        message = null;
-                      }),
-                child: Text(signup ? 'Уже есть аккаунт' : 'Создать аккаунт'),
-              ),
+              ],
             ],
           ],
         ),
@@ -267,41 +410,52 @@ class _AccountState extends State<AccountPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final signed = state['signed_in'] == true;
+    final profile = state['profile'] as RecordData? ?? {};
+    final handle = profile['username'] as String? ?? '';
     return ListView(
+      key: ValueKey(signed),
+      primary: false,
       padding: EdgeInsets.fromLTRB(
         16,
         16,
         16,
-        16 + MediaQuery.paddingOf(context).bottom,
+        88 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
         const SizedBox(height: 12),
         Row(
           children: [
-            CircleAvatar(
-              radius: 28,
-              backgroundColor: theme.colorScheme.primary.withValues(alpha: .15),
-              child: Icon(
-                Icons.person_outline_rounded,
-                color: theme.colorScheme.primary,
-                size: 32,
-              ),
-            ),
-            const SizedBox(width: 16),
+            profileAvatar(context, profile['avatar'] ?? ''),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    state['email']?.toString().isNotEmpty == true
-                        ? state['email']
+                    signed
+                        ? profile['display_name'] ?? 'Мой профиль'
                         : 'Локальный профиль',
-                    style: theme.textTheme.titleLarge,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
+                  if (signed && handle.isNotEmpty)
+                    Text(
+                      '@$handle',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: theme.colorScheme.primary),
+                    ),
+                  const SizedBox(height: 3),
                   Text(
-                    state['signed_in'] == true
-                        ? 'Библиотека и настройки плеера'
+                    signed
+                        ? state['email'] ?? ''
                         : 'История и списки на этом устройстве',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -309,6 +463,12 @@ class _AccountState extends State<AccountPage> {
                 ],
               ),
             ),
+            if (signed)
+              IconButton(
+                tooltip: 'Редактировать профиль',
+                onPressed: busy ? null : editProfile,
+                icon: const Icon(Icons.edit_outlined),
+              ),
           ],
         ),
         const SizedBox(height: 24),

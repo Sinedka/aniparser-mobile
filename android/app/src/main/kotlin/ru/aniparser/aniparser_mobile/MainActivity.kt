@@ -25,6 +25,17 @@ import java.io.File
 import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
+    private var avatarResult: MethodChannel.Result? = null
+    private var oauthResult: MethodChannel.Result? = null
+    internal fun finishOAuth(uri: android.net.Uri) {
+        val result = oauthResult ?: return
+        oauthResult = null
+        val code = uri.getQueryParameter("code")
+        val state = uri.getQueryParameter("state")
+        result.success(if (code != null && state != null) mapOf("code" to code, "state" to state) else null)
+        startActivity(Intent(this, MainActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+    }
     private val waiting = mutableListOf<MethodChannel.Result>()
     private var bound = false
     private var ready = false
@@ -132,7 +143,33 @@ class MainActivity : FlutterActivity() {
         }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/ipc")
         channel.setMethodCallHandler { call, result ->
-            if (call.method == "coreLogs" || call.method == "clearCoreLogs") {
+            if (call.method == "pickAvatar") {
+                if (avatarResult != null) return@setMethodCallHandler result.error("busy", null, null)
+                avatarResult = result
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/*"
+                    }, 891)
+                } catch (_: RuntimeException) {
+                    avatarResult = null
+                    result.error("picker", null, null)
+                }
+            } else if (call.method == "openOAuth") {
+                val url = android.net.Uri.parse(call.arguments as String)
+                if (url.scheme != "https" || url.host !in setOf("accounts.google.com", "github.com")) {
+                    return@setMethodCallHandler result.error("provider", null, null)
+                }
+                oauthResult?.success(null)
+                oauthResult = result
+                try {
+                    OAuthCallback.owner = java.lang.ref.WeakReference(this)
+                    startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+                } catch (_: RuntimeException) {
+                    oauthResult = null
+                    result.error("browser", null, null)
+                }
+            } else if (call.method == "coreLogs" || call.method == "clearCoreLogs") {
                 readCoreLogs(result, clear = call.method == "clearCoreLogs")
             } else if (call.method == "startDownloads") {
                 try {
@@ -204,8 +241,44 @@ class MainActivity : FlutterActivity() {
         pipChannel?.invokeMethod("modeChanged", inPip)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // A browser back gesture can return without a callback.
+        val pending = oauthResult ?: return
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (oauthResult === pending && hasWindowFocus()) {
+                oauthResult = null
+                pending.success(null)
+            }
+        }, 700)
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == VideoExport.REQUEST) {
+        if (requestCode == 891) {
+            val result = avatarResult ?: return
+            avatarResult = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) return result.success(null)
+            Thread {
+                try {
+                    val source = android.graphics.ImageDecoder.createSource(contentResolver, uri)
+                    val bitmap = android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / 768))
+                    }
+                    val side = minOf(bitmap.width, bitmap.height)
+                    val crop = android.graphics.Bitmap.createBitmap(bitmap, (bitmap.width-side)/2,
+                        (bitmap.height-side)/2, side, side)
+                    val square = android.graphics.Bitmap.createScaledBitmap(crop, 256, 256, true)
+                    val out = java.io.ByteArrayOutputStream()
+                    check(square.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, out))
+                    val encoded = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+                    runOnUiThread { result.success(encoded) }
+                } catch (_: Exception) {
+                    runOnUiThread { result.error("image", null, null) }
+                }
+            }.start()
+        } else if (requestCode == VideoExport.REQUEST) {
             videoExport?.picked(resultCode, data)
         } else {
             super.onActivityResult(requestCode, resultCode, data)
@@ -248,5 +321,21 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler(null)
         disconnect()
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+}
+
+// Keep authorization URLs out of Flutter route handling and navigation logs.
+class OAuthCallback : android.app.Activity() {
+    companion object {
+        var owner = java.lang.ref.WeakReference<MainActivity>(null)
+    }
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        val uri = intent.data
+        if (uri?.scheme == "aniparser-auth" && uri.host == "callback" && uri.isHierarchical) {
+            owner.get()?.finishOAuth(uri)
+        }
+        finish()
     }
 }
