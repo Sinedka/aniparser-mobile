@@ -34,7 +34,7 @@ class TestCoreServer {
       while (true) {
         try {
           final hello = await server.client.request('hello');
-          if (hello['protocol'] != 3 || hello['transport'] != 'json-lines') {
+          if (hello['protocol'] != 4 || hello['transport'] != 'json-lines') {
             throw StateError('Unexpected IPC protocol: $hello');
           }
           return server;

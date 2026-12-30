@@ -4,15 +4,19 @@ import '../core/core_api.dart';
 import '../core/ipc_core.dart';
 import '../diagnostics/journal.dart';
 import '../features/anime/anime_details_page.dart';
+import '../features/downloads/download_queue.dart';
+import '../features/downloads/downloads_page.dart';
 import '../features/schedule/schedule_page.dart';
 import '../features/settings/logs_page.dart';
 import '../features/settings/player_settings_page.dart';
 import '../features/settings/settings_page.dart';
 import 'app_shell.dart';
+import 'offline_mode.dart';
 import 'theme.dart';
 
 class AniParser extends StatefulWidget {
-  const AniParser({super.key, this.core = callCore});
+  const AniParser({super.key, this.core = callCore, this.messengerKey});
+  final GlobalKey<ScaffoldMessengerState>? messengerKey;
   final CoreCall core;
 
   @override
@@ -21,15 +25,37 @@ class AniParser extends StatefulWidget {
 
 class _AniParserState extends State<AniParser> {
   final _navigationJournal = _NavigationJournal();
+  final offline = OfflineMode();
+  late DownloadQueue downloads = DownloadQueue(widget.core);
+
+  @override
+  void didUpdateWidget(AniParser oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.core != widget.core) {
+      downloads.dispose();
+      downloads = DownloadQueue(widget.core);
+    }
+  }
+
+  @override
+  void dispose() {
+    offline.dispose();
+    downloads.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'AniParser',
+    scaffoldMessengerKey: widget.messengerKey,
     debugShowCheckedModeBanner: false,
     theme: appTheme,
+    builder: (_, child) =>
+        OfflineScope(offline, child: DownloadScope(downloads, child: child!)),
     navigatorObservers: [_navigationJournal],
     onGenerateRoute: (settings) {
-      final uri = Uri.parse(settings.name ?? '/');
+      final core = widget.core;
+      final uri = Uri.tryParse(settings.name ?? '/') ?? Uri(path: '/');
       final animeId = uri.pathSegments.firstOrNull == 'anime'
           ? int.tryParse(uri.pathSegments.last)
           : null;
@@ -42,22 +68,31 @@ class _AniParserState extends State<AniParser> {
         // Let arriving card data replace the skeleton during the transition.
         allowSnapshotting: animeId == null,
         builder: (_) {
-          if (uri.path == '/schedule') return SchedulePage(widget.core);
+          if (uri.path == '/schedule')
+            return OfflineGate(child: SchedulePage(core));
           if (uri.path == '/settings/logs') return const LogsPage();
           if (uri.path == '/settings') return const SettingsPage();
-          if (uri.path == '/settings/player')
-            return PlayerSettingsPage(widget.core);
-          if (animeId != null) return AnimeDetailsPage(widget.core, animeId);
-          return AppShell(
-            widget.core,
-            initialTab:
-                const {'/search': 1, '/library': 2, '/account': 3}[uri.path] ??
-                0,
-            collection: uri.queryParameters['tab'] ?? 'history',
-            initialSearchFilters: {
-              if (uri.path == '/search' && genreId != null && genreId > 0)
-                'genres': [genreId.toString()],
-            },
+          if (uri.path == '/downloads')
+            return const OfflineGate(child: DownloadsPage());
+          if (uri.path == '/settings/player') return PlayerSettingsPage(core);
+          if (animeId != null)
+            return OfflineGate(child: AnimeDetailsPage(core, animeId));
+          return OfflineGate(
+            child: AppShell(
+              core,
+              initialTab:
+                  const {
+                    '/search': 1,
+                    '/library': 2,
+                    '/account': 3,
+                  }[uri.path] ??
+                  0,
+              collection: uri.queryParameters['tab'] ?? 'history',
+              initialSearchFilters: {
+                if (uri.path == '/search' && genreId != null && genreId > 0)
+                  'genres': [genreId.toString()],
+              },
+            ),
           );
         },
       );
@@ -76,6 +111,7 @@ class _NavigationJournal extends NavigatorObserver {
       'anime' => 'Карточка аниме',
       'watch' => 'Плеер',
       'schedule' => 'Расписание',
+      'downloads' => 'Загрузки',
       'settings' => switch (path) {
         '/settings/logs' => 'Журналы',
         '/settings/player' => 'Настройки плеера',

@@ -1,10 +1,16 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/core_api.dart';
+import '../../core/failure_message.dart';
+import '../../shared/widgets/diagnostic_report.dart';
+import '../../shared/widgets/effects.dart';
+import '../downloads/download_queue.dart';
 import '../../diagnostics/journal.dart';
 import '../library/collections.dart';
 import 'episode_controls.dart';
@@ -12,6 +18,8 @@ import 'episode_selection_panel.dart';
 import 'opening_clock.dart';
 import 'opening_prompt.dart';
 import 'playback_sources.dart';
+import 'playback_tools.dart';
+import 'player_panel.dart';
 import 'player_preferences.dart';
 import 'player_seek_gestures.dart';
 import 'player_timeline.dart';
@@ -24,11 +32,13 @@ class PlayerPage extends StatefulWidget {
     super.key,
     this.availableSources,
     this.selection,
+    this.downloads,
   });
   final CoreCall core;
   final RecordData anime;
   final List<RecordData>? availableSources;
   final PlaybackSelection? selection;
+  final DownloadQueue? downloads;
   @override
   State<PlayerPage> createState() => _PlayerState();
 }
@@ -42,12 +52,16 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   static const voiceMenu = 'Озвучка';
   static const sourceMenu = 'Плеер';
 
-  late final sources = widget.availableSources ?? playbackSources(widget.anime);
+  final sources = <RecordData>[];
+  bool prepared = false;
+  int downloadCount = -1;
   int source = 0, dub = 0, episode = 0, quality = 0, version = 0;
   PlayerPreferences preferences = const PlayerPreferences();
   Timer? nextEpisodeTimer;
   int? nextEpisodeSeconds;
   bool completionHandled = false;
+  final watched = <(String, String, String)>{};
+  int? failureStatus;
   int? bufferDraft;
   bool savingBuffer = false;
   bool controls = true, foreground = true, leaving = false;
@@ -57,15 +71,23 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   List<RecordData> streams = [];
   VideoPlayerController? video;
   Duration? tapSeekPosition;
-  bool controlsHiddenAfterSeek = false;
+  Duration? loadingPosition;
   Object? tapSeekRequest;
   Future<void> tapSeekQueue = Future.value();
   final sessionPositions = <(String, String, String), Duration>{};
-  (String, String, String) get streamKey => (
-    sources[source]['name'] as String,
-    dubbers[dub]['name'] as String,
-    current['number'] as String,
-  );
+  (String, String, String) get streamKey {
+    final (player, voice) = playbackOrigin(sources[source], dubbers[dub]);
+    return (player, voice, current['number'] as String);
+  }
+
+  double zoom = 1, initialZoom = 1;
+  bool remaining = false, scrubbing = false, resumeAfterScrub = false;
+  Timer? retryTimer, stableTimer;
+  int retries = 0;
+  bool retryAutoplay = true;
+  final warmed = <String>{};
+  String? nextIframe;
+  List<RecordData>? nextStreams;
   bool wasPlaying = false;
   bool videoErrorLogged = false;
   Stopwatch? buffering;
@@ -73,9 +95,10 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   OpeningClock opening = OpeningClock.from(null);
   bool hud = false;
   String? error, sheet;
-  Timer? hideTimer, saveTimer;
+  Timer? hideTimer, saveTimer, bufferTimer;
+  bool saveWarningShown = false;
   Future<void> pendingSave = Future.value();
-  RecordData? get saved => widget.anime['save_data'] as RecordData?;
+  late RecordData? saved = widget.anime['save_data'] as RecordData?;
   List<RecordData> get dubbers =>
       sources.isEmpty ? const [] : rows(sources[source]['dubbers']);
   List<RecordData> get episodes =>
@@ -86,16 +109,17 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.downloads?.addListener(_downloadsChanged);
     pipChannel.setMethodCallHandler((call) async {
       if (call.method != 'modeChanged') return;
       final inPip = call.arguments == true;
-      if (inPip == pictureInPicture) return;
+      if (!mounted || leaving || inPip == pictureInPicture) return;
       if (inPip) opening.elapsed.stop();
       setState(() => pictureInPicture = inPip);
     });
     unawaited(prepare());
     saveTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (video?.value.isPlaying == true) save();
+      if (video?.value.isPlaying == true) unawaited(save());
     });
   }
 
@@ -128,33 +152,178 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       bufferDraft = null;
       savingBuffer = false;
     });
-    if (video?.value.isInitialized == true) await switchTo(variant: quality);
+    if (video?.value.isInitialized == true && error == null) {
+      await switchTo(variant: quality);
+    }
   }
 
   Future<void> prepare() async {
     try {
-      preferences = await PlayerPreferences.read(widget.core);
+      await _prepare();
+    } catch (failure) {
+      if (!mounted || leaving) return;
+      setState(() {
+        sources.clear();
+        source = dub = episode = 0;
+        error = failureMessage(
+          failure,
+          'Не удалось получить список серий. Обновите карточку аниме.',
+        );
+      });
+    }
+  }
+
+  Future<void> _prepare() async {
+    downloadCount = -1;
+    sources
+      ..clear()
+      ..addAll(widget.availableSources ?? playbackSources(widget.anime));
+    final before = preferences.values;
+    try {
+      final stored = await PlayerPreferences.read(widget.core)
+          .timeout(const Duration(seconds: 5));
+      if (!mounted || leaving) return;
+      final edits = preferences.values.entries.where(
+        (e) => before[e.key] != e.value,
+      );
+      setState(
+        () => preferences = PlayerPreferences.fromValues({
+          ...stored.values,
+          ...Map.fromEntries(edits),
+        }),
+      );
     } catch (_) {
       // Use the defaults if the saved settings cannot be read.
     }
+    await widget.downloads?.ready.timeout(
+      const Duration(seconds: 5),
+      onTimeout: () {},
+    );
     if (!mounted || leaving) return;
-    if (widget.availableSources == null && hasAnilibria(widget.anime)) {
-      sources.add(anilibriaSource([]));
+    String? player, voice, number;
+    final selection = widget.selection;
+    if (selection != null) {
+      final selectedSource = sources[selection.source];
+      final selectedDub = rows(selectedSource['dubbers'])[selection.dub];
+      (player, voice) = playbackOrigin(selectedSource, selectedDub);
+      number =
+          rows(selectedDub['episodes'])[selection.episode]['number'] as String;
+    }
+    _updateDownloadedSource();
+    if (!widget.anime.containsKey('save_data') &&
+        sources.any((source) => source['name'] == downloadPlayer)) {
+      try {
+        saved =
+            await widget
+                    .core('savedProgress', {'id': id})
+                    .timeout(const Duration(seconds: 2))
+                as RecordData?;
+      } catch (_) {
+        // A saved file can start playing if the IPC service is unavailable.
+      }
+      if (!mounted || leaving) return;
+      _updateDownloadedSource();
     }
     if (sources.isEmpty) {
       appJournal.add(
         'Плеер · нет доступных источников',
         level: LogLevel.warning,
       );
-      setState(() => error = 'Нет доступных источников');
+      setState(
+        () =>
+            error = 'Нет доступных источников. Откройте карточку аниме заново.',
+      );
       return;
     }
-    final selection = widget.selection;
-    source =
-        selection?.source ?? defaultPlaybackSource(sources, saved?['player']);
-    dub = selection?.dub ?? playbackIndex(dubbers, 'name', saved?['dubber']);
-    episode = selection?.episode ?? 0;
-    await load(resumeSaved: true);
+    final savedEpisode = saved?['episode'] as String?;
+    final local =
+        downloadedSelection(
+          sources,
+          player: player ?? saved?['player'] as String?,
+          dubber: voice ?? saved?['dubber'] as String?,
+          episode: number ?? savedEpisode,
+        ) ??
+        (selection == null && savedEpisode != null
+            ? downloadedSelection(sources, episode: savedEpisode)
+            : null);
+    if (local ?? selection case final selected?) {
+      _select(selected);
+    } else {
+      source = defaultPlaybackSource(sources, saved?['player']);
+      dub = playbackIndex(dubbers, 'name', saved?['dubber']);
+      if (savedEpisode != null && removedPlayer(saved?['player'])) {
+        final fallback = findEpisode(
+          sources,
+          savedEpisode,
+          source,
+          saved?['dubber'],
+        );
+        if (fallback != null) _select(fallback);
+      }
+    }
+    prepared = true;
+    await load(resumeSaved: true, keepSettings: true);
+  }
+
+  void _select(PlaybackSelection selection) {
+    source = selection.source;
+    dub = selection.dub;
+    episode = selection.episode;
+  }
+
+  bool _updateDownloadedSource() {
+    final queue = widget.downloads;
+    if (queue == null) return false;
+    final files = queue.forAnime(id).toList();
+    if (files.length == downloadCount) return false;
+    downloadCount = files.length;
+    final local = downloadedSource(files);
+    if (local == null) return false;
+    final index = sources.indexWhere(
+      (source) => source['name'] == downloadPlayer,
+    );
+    if (index < 0) {
+      sources.add(local);
+    } else {
+      sources[index] = local;
+    }
+    return true;
+  }
+
+  void _downloadsChanged() {
+    if (!mounted || leaving || !prepared || episodes.isEmpty) return;
+    final (player, voice, number) = streamKey;
+    final wasLocal = sources[source]['name'] == downloadPlayer;
+    final hadLocal =
+        downloadedSelection(
+          sources,
+          player: player,
+          dubber: voice,
+          episode: number,
+        ) !=
+        null;
+    if (!_updateDownloadedSource()) return;
+    final local = downloadedSelection(
+      sources,
+      player: player,
+      dubber: voice,
+      episode: number,
+    );
+    if (local != null && wasLocal) {
+      setState(() => _select(local));
+    } else if (local != null && !hadLocal) {
+      final previous = video?.value;
+      final position = previous?.position ?? sessionPositions[streamKey];
+      final autoplay =
+          previous?.isInitialized != true ||
+          previous!.isPlaying ||
+          resumePlayback;
+      unawaited(save());
+      setState(() => _select(local));
+      unawaited(load(position: position, autoplay: autoplay));
+    } else {
+      setState(() {});
+    }
   }
 
   Future<void> changePreferences(
@@ -169,14 +338,34 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     }
     setState(() {
       preferences = next;
-      if (!next.autoNext) cancelNextEpisode();
+      if (!next.autoNext) {
+        cancelNextEpisode();
+        if (warmed.remove('next') && video != null) {
+          unawaited(playbackTool<void>('cancel', video!.dataSource));
+          nextIframe = null;
+          nextStreams = null;
+        }
+      }
       if (closeChoices) sheet = 'Настройки';
     });
     tick();
     try {
       await next.save(widget.core, previous);
+      if (mounted &&
+          !leaving &&
+          preferences.speed == next.speed &&
+          previous.speed != next.speed) {
+        await _control((controller) => controller.setPlaybackSpeed(next.speed));
+      }
     } catch (_) {
-      if (mounted && !leaving) {
+      if (mounted && !leaving && preferences == next) {
+        setState(() => preferences = previous);
+        if (previous.speed != next.speed) {
+          await _control(
+            (controller) => controller.setPlaybackSpeed(previous.speed),
+          );
+          if (!mounted || leaving) return;
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Не удалось сохранить настройки плеера'),
@@ -188,34 +377,59 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
 
   Future<void> save() {
     final value = video?.value;
-    if (value == null || !value.isInitialized) return pendingSave;
-    sessionPositions[streamKey] = value.position;
+    if (value == null ||
+        !value.isInitialized ||
+        value.hasError ||
+        episodes.isEmpty ||
+        error != null)
+      return pendingSave;
+    final key = streamKey;
+    sessionPositions[key] = value.position;
     final data = {
       'id': id,
-      'player': sources[source]['name'],
-      'dubber': dubbers[dub]['name'],
-      'episode': current['number'],
+      'player': key.$1,
+      'dubber': key.$2,
+      'episode': key.$3,
       'time': value.position.inSeconds,
     };
     pendingSave = pendingSave.then((_) async {
       try {
-        await widget.core('progress', data);
-      } catch (e) {
-        if (mounted)
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('Прогресс: $e')));
+        await widget.core('progress', data).timeout(const Duration(seconds: 5));
+        saveWarningShown = false;
+      } catch (_) {
+        if (mounted && !leaving && !saveWarningShown) {
+          saveWarningShown = true;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Не удалось сохранить позицию просмотра. Повторим автоматически.',
+              ),
+            ),
+          );
+        }
       }
     });
     return pendingSave;
   }
 
   Future<void> load({
+    bool reconnecting = false,
+    bool keepSettings = false,
     bool resumeSaved = false,
-    Duration position = Duration.zero,
+    Duration? position,
     bool qualityOnly = false,
     bool autoplay = true,
     String? matchEpisode,
   }) async {
+    retryTimer?.cancel();
+    stableTimer?.cancel();
+    retryTimer = null;
+    stableTimer = null;
+    if (!reconnecting) retries = 0;
+    retryAutoplay = autoplay;
+    loadingPosition = position;
+    scrubbing = false;
+    warmed.clear();
     final generation = ++version;
     bool alive() => mounted && generation == version && !leaving;
     cancelNextEpisode();
@@ -223,6 +437,8 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     opening.elapsed.stop();
     wasPlaying = false;
     resumePlayback = false;
+    bufferTimer?.cancel();
+    bufferTimer = null;
     buffering = null;
     videoErrorLogged = false;
     final old = video;
@@ -233,67 +449,98 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     old?.removeListener(tick);
     setState(() {
       error = null;
-      sheet = null;
+      failureStatus = null;
+      if (!keepSettings) sheet = null;
+      if (!qualityOnly) streams = [];
       controls = true;
-      controlsHiddenAfterSeek = false;
       hud = false;
     });
-    await old?.dispose();
+    if (old != null) await _release(old);
     if (!alive()) return;
     Stopwatch? startup;
     try {
-      if (episodes.isEmpty && sources[source]['name'] == anilibriaName) {
-        final available = await loadAnilibriaEpisodes(widget.core, id);
-        if (!alive()) return;
-        dubbers[dub]['episodes'] = available;
-      }
+      if (sources.isEmpty) throw StateError('Нет доступных источников');
       if (episodes.isEmpty) throw StateError('Серии не найдены');
       if (matchEpisode != null)
         episode = playbackIndex(episodes, 'number', matchEpisode);
-      if (!qualityOnly) position = sessionPositions[streamKey] ?? Duration.zero;
-      if (resumeSaved &&
-          saved?['player'] == sources[source]['name'] &&
-          saved?['dubber'] == dubbers[dub]['name']) {
-        if (widget.selection == null) {
+      position ??= sessionPositions[streamKey] ?? Duration.zero;
+      final (originalPlayer, originalDubber, _) = streamKey;
+      final sameOrigin =
+          saved?['player'] == originalPlayer &&
+          saved?['dubber'] == originalDubber;
+      if (resumeSaved && (sameOrigin || removedPlayer(saved?['player']))) {
+        if (sameOrigin && widget.selection == null) {
           episode = playbackIndex(episodes, 'number', saved?['episode']);
         }
         if (current['number'] == saved?['episode'])
           position = Duration(seconds: saved?['time'] ?? 0);
       }
+      loadingPosition = position;
       if (!qualityOnly) {
+        quality = 0;
         opening.cancel();
         opening = OpeningClock.from(current['skips']?['opening']);
         if (finishedOpenings.contains(current['number'])) opening.cancel();
-        final options =
-            current['qualities'] ??
-            await widget.core('streams', {'iframe': current['iframe_url']});
+        final cached =
+            !reconnecting &&
+                nextIframe != null &&
+                nextIframe == current['iframe_url']
+            ? nextStreams
+            : null;
+        nextIframe = null;
+        nextStreams = null;
+        final options = cached ?? await resolveStreams(current);
         if (!alive()) return;
-        streams = rows(options);
+        streams = options;
         final preferred = streams.indexWhere(
           (stream) => '${stream['quality']}' == preferences.quality,
         );
-        quality = preferred < 0 ? 0 : preferred;
+        setState(() => quality = preferred < 0 ? 0 : preferred);
       }
       if (streams.isEmpty) throw StateError('Нет доступных потоков');
-      await VideoBufferPreference.configure(preferences.bufferSeconds);
+      try {
+        await VideoBufferPreference.configure(preferences.bufferSeconds)
+            .timeout(const Duration(seconds: 5));
+      } on PlatformException {
+        // Playback can continue with the platform buffer defaults.
+      } on TimeoutException {
+        // A delayed preference must not block opening a video.
+      }
       if (!alive()) return;
-      final uri = Uri.parse(streams[quality]['url']);
-      final next = VideoPlayerController.networkUrl(
-        uri,
-        videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
-      );
+      final options = VideoPlayerOptions(allowBackgroundPlayback: true);
+      final stream = streams[quality];
+      final path = stream['path'] as String?;
+      if (path == null) {
+        final url = Uri.tryParse(stream['url'] as String? ?? '');
+        if (url == null ||
+            !url.hasAuthority ||
+            !['https', 'http'].contains(url.scheme)) {
+          throw StateError('Invalid stream URL');
+        }
+      }
+      final next = path == null
+          ? VideoPlayerController.networkUrl(
+              Uri.parse(stream['url']),
+              videoPlayerOptions: options,
+            )
+          : VideoPlayerController.file(File(path), videoPlayerOptions: options);
       video = next;
       startup = Stopwatch()..start();
-      appJournal.add('Видео · подключение к потоку · ${uri.host}');
-      await next.initialize();
+      appJournal.add(
+        'Видео · подключение к потоку · ${path == null ? Uri.parse(stream['url']).host : 'локальный файл'}',
+      );
+      await next.initialize().timeout(const Duration(seconds: 30));
       appJournal.add('Видео · поток готов · ${startup.elapsedMilliseconds} мс');
       startup = null;
       if (!alive()) return;
       if (position > Duration.zero && position < next.value.duration)
-        await next.seekTo(position);
+        await next.seekTo(position).timeout(const Duration(seconds: 10));
       if (!alive()) return;
-      await next.setPlaybackSpeed(preferences.speed);
+      await next
+          .setPlaybackSpeed(preferences.speed)
+          .timeout(const Duration(seconds: 10));
       if (!alive()) return;
+      loadingPosition = null;
       next.addListener(tick);
       if (autoplay) {
         final lifecycle = WidgetsBinding.instance.lifecycleState;
@@ -301,26 +548,229 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
             lifecycle == AppLifecycleState.paused) {
           resumePlayback = true;
         } else {
-          await next.play();
+          await next.play().timeout(const Duration(seconds: 10));
         }
       }
+      if (!alive() || error != null) return;
+      showControls();
+      unawaited(_recordHistory());
+    } catch (failure) {
       if (!alive()) return;
-      await widget.core('change', {
-        'collection': 'history',
-        'id': id,
-        'add': true,
-      });
-      libraryRevision.value++;
-      if (alive()) showControls();
-    } catch (e) {
       final timing = startup == null
           ? ''
           : ' · ${startup.elapsedMilliseconds} мс';
       appJournal.add(
-        'Видео · ошибка открытия (${e.runtimeType})$timing',
+        'Видео · ошибка открытия (${failure.runtimeType})$timing',
         level: alive() ? LogLevel.error : LogLevel.info,
       );
-      if (alive()) setState(() => error = 'Не удалось открыть серию\n$e');
+      final broken = video;
+      video = null;
+      broken?.removeListener(tick);
+      _playbackFailed(failure);
+      if (broken != null) unawaited(_release(broken));
+    }
+  }
+
+  Future<List<RecordData>> resolveStreams(RecordData item) async {
+    final options =
+        item['qualities'] ??
+        await widget
+            .core('streams', {'iframe': item['iframe_url']})
+            .timeout(const Duration(seconds: 30));
+    return rows(options)
+        .where(
+          (stream) =>
+              stream['path'] is String ||
+              (stream['url'] is String && (stream['url'] as String).isNotEmpty),
+        )
+        .toList();
+  }
+
+  void warmPlayback(VideoPlayerValue v) {
+    if (!foreground ||
+        !v.isPlaying ||
+        v.isBuffering ||
+        v.isCompleted ||
+        scrubbing ||
+        v.duration <= Duration.zero ||
+        video!.dataSource.startsWith('file:') ||
+        v.position < const Duration(seconds: 2))
+      return;
+    warmed.remove('suspended');
+    final uri = video!.dataSource;
+    final chapters = chaptersOf(current['skips'], v.duration);
+    for (final c in chapters) {
+      if (c.start - v.position <= const Duration(seconds: 25) &&
+          v.position < c.end &&
+          c.end < v.duration - const Duration(seconds: 2) &&
+          warmed.add(c.label)) {
+        unawaited(
+          playbackTool<void>('preload', uri, {
+            'url': uri,
+            'ms': c.end.inMilliseconds,
+          }),
+        );
+        return;
+      }
+    }
+    if (!preferences.autoNext || warmed.contains('next')) return;
+    final ending = chapters.where((c) => c.label == 'Эндинг').firstOrNull;
+    final nearEnd =
+        v.duration - v.position <= const Duration(seconds: 60) ||
+        (ending != null &&
+            v.position >= ending.start - const Duration(seconds: 15));
+    if (!nearEnd) return;
+    warmed.add('next');
+    final target = adjacent(1);
+    if (target == null || sources[target.source]['name'] == downloadPlayer)
+      return;
+    final voice = rows(sources[target.source]['dubbers'])[target.dub];
+    final item = rows(voice['episodes'])[target.episode];
+    unawaited(warmNext(version, uri, item));
+  }
+
+  Future<void> warmNext(int generation, String uri, RecordData item) async {
+    try {
+      final options = await resolveStreams(item);
+      if (!mounted ||
+          leaving ||
+          generation != version ||
+          video?.value.isBuffering == true ||
+          !preferences.autoNext ||
+          !foreground ||
+          error != null ||
+          options.isEmpty)
+        return;
+      final stream =
+          options
+              .where((s) => '${s['quality']}' == preferences.quality)
+              .firstOrNull ??
+          options.first;
+      final url = stream['url'];
+      if (url is! String) return;
+      nextIframe = item['iframe_url'] as String?;
+      nextStreams = options;
+      await playbackTool<void>('preload', uri, {'url': url, 'ms': 0});
+    } catch (_) {
+      // A speculative request must never interrupt the current episode.
+    }
+  }
+
+  void retryPlayback() {
+    if (!mounted || leaving || error == null || episodes.isEmpty) return;
+    if (!foreground || sheet != null) {
+      retryTimer = Timer(const Duration(seconds: 2), retryPlayback);
+      return;
+    }
+    unawaited(
+      load(
+        reconnecting: true,
+        autoplay: retryAutoplay,
+        position: sessionPositions[streamKey],
+      ),
+    );
+  }
+
+  Future<void> _recordHistory() async {
+    try {
+      await widget
+          .core('change', {'collection': 'history', 'id': id, 'add': true})
+          .then<void>((_) => libraryRevision.value++);
+    } catch (_) {
+      // History is best-effort, including when opening a local episode offline.
+    }
+  }
+
+  void _playbackFailed(Object? cause) {
+    if (!mounted || leaving || error != null) return;
+    final controller = video;
+    stableTimer?.cancel();
+    stableTimer = null;
+    scrubbing = false;
+    final online =
+        episodes.isNotEmpty && sources[source]['name'] != downloadPlayer;
+    if (online && retries < 3 && recoverablePlaybackError(cause)) {
+      retryTimer = Timer(Duration(seconds: 2 << retries), retryPlayback);
+      retries++;
+    }
+    if (controller != null &&
+        !controller.value.hasError &&
+        controller.value.isPlaying) {
+      unawaited(_pauseAfterFailure(controller));
+    }
+    cancelNextEpisode();
+    bufferTimer?.cancel();
+    hideTimer?.cancel();
+    opening.cancel();
+    setState(() {
+      controls = true;
+      hud = false;
+      failureStatus = cause is CoreFailure ? cause.status : null;
+      error = failureMessage(
+        cause,
+        'Не удалось воспроизвести серию. Повторите попытку или выберите другой источник.',
+      );
+    });
+    updatePlaybackWindow();
+  }
+
+  Future<void> _copyPlaybackReport() async {
+    final hasEpisode = episodes.isNotEmpty && episode < episodes.length;
+    final origin = hasEpisode ? streamKey : ('—', '—', '—');
+    final stream = quality < streams.length ? streams[quality] : null;
+    final queue = widget.downloads;
+    await copyReport(
+      context,
+      diagnosticReport(
+        operation: 'Воспроизведение',
+        anime: widget.anime,
+        player: origin.$1,
+        dubber: origin.$2,
+        episode: origin.$3,
+        quality: stream?['quality']?.toString() ?? preferences.quality,
+        local: stream?['path'] != null,
+        appVersion: queue?.appVersion,
+        sdk: queue?.sdk,
+        position: sessionPositions[origin],
+        reason: error ?? 'Ошибка воспроизведения',
+        status: failureStatus,
+      ),
+    );
+  }
+
+  Future<void> _pauseAfterFailure(VideoPlayerController controller) async {
+    try {
+      await controller.pause().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // Retry replaces the failed controller.
+    }
+  }
+
+  Future<void> _release(VideoPlayerController controller) async {
+    try {
+      await controller.dispose().timeout(const Duration(seconds: 3));
+    } catch (failure) {
+      debugPrint('Video cleanup failed: ${failure.runtimeType}');
+    }
+  }
+
+  Future<void> _control(
+    Future<void> Function(VideoPlayerController) action,
+  ) async {
+    final controller = video;
+    if (controller == null || leaving || error != null) return;
+    try {
+      await action(controller).timeout(const Duration(seconds: 10));
+    } catch (failure) {
+      if (controller == video) _playbackFailed(failure);
+    }
+  }
+
+  Future<void> _windowHint(Future<void> operation) async {
+    try {
+      await operation;
+    } on PlatformException {
+      // PiP and screen-on hints are optional on some Android devices.
     }
   }
 
@@ -328,25 +778,75 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     final value = video?.value;
     final playing =
         !leaving &&
+        error == null &&
         value != null &&
         value.isInitialized &&
         value.isPlaying &&
         !value.hasError;
     if (playing != keepScreenOn) {
       keepScreenOn = playing;
-      unawaited(screenChannel.invokeMethod<void>('setKeepScreenOn', playing));
+      unawaited(
+        _windowHint(
+          screenChannel.invokeMethod<void>('setKeepScreenOn', playing),
+        ),
+      );
     }
 
     final ratio = playing ? value.aspectRatio : null;
     if (ratio == pipAspectRatio) return;
     pipAspectRatio = ratio;
-    unawaited(pipChannel.invokeMethod<void>('setAspectRatio', ratio));
+    unawaited(
+      _windowHint(pipChannel.invokeMethod<void>('setAspectRatio', ratio)),
+    );
   }
 
   void tick() {
     final v = video?.value;
     if (!mounted || leaving || v == null) return;
-    if (tapSeekRequest == null && (!v.isBuffering || v.hasError)) {
+    if (v.hasError) {
+      _playbackFailed(v.errorDescription);
+      return;
+    }
+    if (error != null) return;
+    if (v.isBuffering && warmed.isNotEmpty && !warmed.contains('suspended')) {
+      unawaited(playbackTool<void>('cancel', video!.dataSource));
+      warmed.add('suspended');
+    }
+    if (v.isPlaying && !v.isBuffering) {
+      retryAutoplay = true;
+      if (retries > 0)
+        stableTimer ??= Timer(const Duration(seconds: 15), () {
+          retries = 0;
+          stableTimer = null;
+        });
+      warmPlayback(v);
+    } else {
+      stableTimer?.cancel();
+      stableTimer = null;
+    }
+    if (v.isBuffering && foreground && (v.isPlaying || retryAutoplay)) {
+      bufferTimer ??= Timer(const Duration(seconds: 45), () {
+        bufferTimer = null;
+        final controller = video;
+        if (!mounted ||
+            leaving ||
+            !foreground ||
+            controller == null ||
+            !controller.value.isBuffering)
+          return;
+        _playbackFailed(TimeoutException('Buffering'));
+      });
+    } else {
+      bufferTimer?.cancel();
+      bufferTimer = null;
+    }
+    if (v.isInitialized &&
+        v.position > Duration.zero &&
+        !v.isCompleted &&
+        episodes.isNotEmpty) {
+      sessionPositions[streamKey] = v.position;
+    }
+    if (tapSeekRequest == null && !v.isBuffering) {
       tapSeekPosition = null;
     }
     if (v.isBuffering) {
@@ -384,9 +884,13 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       completionHandled = false;
       return;
     }
-    if (completionHandled ||
-        !preferences.autoNext ||
-        episode + 1 >= episodes.length)
+    if (episodes.isNotEmpty && watched.add(streamKey)) {
+      final key = streamKey;
+      final queue = widget.downloads;
+      if (queue != null)
+        unawaited(queue.markWatched(id, key.$1, key.$2, key.$3));
+    }
+    if (completionHandled || !preferences.autoNext || adjacent(1) == null)
       return;
 
     completionHandled = true;
@@ -404,7 +908,7 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
         setState(() => nextEpisodeSeconds = remaining);
       } else {
         cancelNextEpisode();
-        unawaited(switchTo(ep: episode + 1));
+        unawaited(moveEpisode(1));
       }
     });
   }
@@ -422,15 +926,18 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     if (!skip) opening.cancel();
     finishedOpenings.add(current['number']);
     setState(() => hud = false);
-    if (end != null) unawaited(controller.seekTo(end));
+    if (end != null) unawaited(_control((v) => v.seekTo(end)));
   }
 
   void showControls() {
-    if (controlsHiddenAfterSeek) return;
     hideTimer?.cancel();
     setState(() => controls = true);
     hideTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && sheet == null && video?.value.isPlaying == true)
+      if (mounted &&
+          !scrubbing &&
+          error == null &&
+          sheet == null &&
+          video?.value.isPlaying == true)
         setState(() => controls = false);
     });
   }
@@ -440,16 +947,48 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     tapSeekPosition = null;
   }
 
+  void startScrub() {
+    hideTimer?.cancel();
+    resumeAfterScrub = video?.value.isPlaying == true;
+    setState(() {
+      scrubbing = true;
+      clearTapSeek();
+    });
+    if (resumeAfterScrub) unawaited(_control((v) => v.pause()));
+  }
+
+  void endScrub() {
+    if (!scrubbing || leaving) return;
+    scrubbing = false;
+    final controller = video;
+    if (resumeAfterScrub) {
+      unawaited(
+        tapSeekQueue.then((_) {
+          if (mounted &&
+              controller == video &&
+              !leaving &&
+              !scrubbing &&
+              foreground &&
+              controller != null &&
+              controller.value.position < controller.value.duration) {
+            unawaited(_control((v) => v.play()));
+            showControls();
+          }
+        }),
+      );
+    }
+    showControls();
+  }
+
   void seekByTap(Duration position) {
     final controller = video;
-    if (controller == null || leaving) return;
+    if (controller == null || leaving || error != null) return;
     final request = Object();
     hideTimer?.cancel();
     setState(() {
       tapSeekRequest = request;
       tapSeekPosition = position;
-      controlsHiddenAfterSeek = true;
-      controls = false;
+      if (!scrubbing) controls = false;
     });
 
     // Keep only the latest target if more taps arrive during a platform seek.
@@ -457,10 +996,25 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       if (!mounted || leaving || tapSeekRequest != request) return;
       var keepPosition = false;
       try {
-        await controller.seekTo(position);
+        await controller.seekTo(position).timeout(const Duration(seconds: 10));
         keepPosition =
             controller.value.isBuffering && !controller.value.hasError;
-      } on PlatformException {
+      } catch (failure) {
+        if (mounted &&
+            !leaving &&
+            controller == video &&
+            tapSeekRequest == request) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                failureMessage(
+                  failure,
+                  'Не удалось перемотать видео. Попробуйте ещё раз.',
+                ),
+              ),
+            ),
+          );
+        }
         // The timeline falls back to the controller's actual position.
       } finally {
         if (mounted && !leaving && tapSeekRequest == request) {
@@ -473,6 +1027,23 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     });
   }
 
+  PlaybackSelection? adjacent(int step) {
+    if (episodes.isEmpty) return null;
+    return adjacentEpisode(sources, (
+      source: source,
+      dub: dub,
+      episode: episode,
+    ), step);
+  }
+
+  Future<void> moveEpisode(int step) async {
+    final target = adjacent(step);
+    if (target == null) return;
+    unawaited(save());
+    _select(target);
+    await load();
+  }
+
   Future<void> switchTo({
     int? player,
     int? voice,
@@ -482,9 +1053,16 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     final previousNumber = episodes.isEmpty
         ? null
         : current['number'] as String?;
-    final autoplay = variant == null || video?.value.isPlaying == true;
-    final position = video?.value.position ?? Duration.zero;
-    save();
+    final autoplay =
+        error != null ||
+        variant == null ||
+        video?.value.isPlaying == true ||
+        ((video?.value.isBuffering == true || loadingPosition != null) &&
+            retryAutoplay);
+    final position = error != null && episodes.isNotEmpty
+        ? sessionPositions[streamKey] ?? Duration.zero
+        : loadingPosition ?? video?.value.position ?? Duration.zero;
+    unawaited(save());
     if (player != null) {
       source = player;
       dub = 0;
@@ -494,30 +1072,48 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       dub = voice;
       episode = 0;
     }
-    if (ep != null) episode = ep;
+    if (ep != null) {
+      episode = ep;
+      if (sources[source]['name'] != downloadPlayer) {
+        final (player, voice, number) = streamKey;
+        final local = downloadedSelection(
+          sources,
+          player: player,
+          dubber: voice,
+          episode: number,
+        );
+        if (local != null) _select(local);
+      }
+    }
     if (variant != null) quality = variant;
     await load(
       qualityOnly: variant != null,
       matchEpisode: player != null || voice != null ? previousNumber : null,
       autoplay: autoplay,
-      position: variant != null ? position : Duration.zero,
+      position: variant != null ? position : null,
     );
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     foreground = state == AppLifecycleState.resumed;
-    if (!foreground) opening.elapsed.stop();
+    if (!foreground) {
+      if (video != null && warmed.isNotEmpty)
+        unawaited(playbackTool<void>('cancel', video!.dataSource));
+      opening.elapsed.stop();
+      bufferTimer?.cancel();
+      bufferTimer = null;
+    }
     if (leaving) return;
     // On Android both the notification shade and a visible PiP window leave
     // Flutter inactive. Paused is sent when the activity is no longer visible.
     if (state == AppLifecycleState.paused && video?.value.isPlaying == true) {
       resumePlayback = true;
-      unawaited(video!.pause());
+      unawaited(_control((v) => v.pause()));
     } else if (resumePlayback &&
         (state == AppLifecycleState.inactive || foreground)) {
       resumePlayback = false;
-      unawaited(video!.play());
+      unawaited(_control((v) => v.play()));
     }
   }
 
@@ -534,9 +1130,16 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     version++;
     opening.cancel();
     hideTimer?.cancel();
+    bufferTimer?.cancel();
+    retryTimer?.cancel();
+    stableTimer?.cancel();
     saveTimer?.cancel();
-    await video?.pause();
-    await save();
+    try {
+      await video?.pause().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // The route must still close if the decoder has already stopped.
+    }
+    await save().timeout(const Duration(seconds: 2), onTimeout: () {});
     if (mounted) {
       setState(() {});
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -547,9 +1150,13 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    widget.downloads?.removeListener(_downloadsChanged);
     version++;
     cancelNextEpisode();
     hideTimer?.cancel();
+    bufferTimer?.cancel();
+    retryTimer?.cancel();
+    stableTimer?.cancel();
     saveTimer?.cancel();
     opening.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -557,120 +1164,161 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     leaving = true;
     updatePlaybackWindow();
     video?.removeListener(tick);
-    video?.dispose();
+    if (video case final controller?) unawaited(_release(controller));
     super.dispose();
   }
 
   Widget menu() {
     final chosenBuffer = bufferDraft ?? preferences.bufferSeconds;
-    final playerOptions = sheet == openingSettings || sheet == seekSettings;
-    ListTile option(String text, VoidCallback fn, {bool selected = false}) =>
-        ListTile(
-          title: Text(text),
-          onTap: fn,
-          selected: selected,
-          trailing: selected ? const Icon(Icons.check) : null,
-        );
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Material(
-        color: const Color(0xff141414),
-        child: SizedBox(
-          width: 280,
-          child: ListView(
-            children: [
-              ListTile(
-                title: sheet == 'Скорость' || sheet == 'Качество'
-                    ? null
-                    : Text(sheet!),
-                leading: playerOptions
-                    ? IconButton(
-                        icon: const Icon(Icons.arrow_back),
-                        tooltip: 'К настройкам плеера',
-                        onPressed: () => setState(() => sheet = 'Настройки'),
-                      )
-                    : null,
-                trailing: IconButton(
-                  icon: const Icon(Icons.close),
-                  onPressed: exit,
-                ),
-              ),
-              if (sheet == 'Настройки') ...[
-                for (final name in ['Качество', 'Скорость'])
-                  option(name, () => setState(() => sheet = name)),
-                SwitchListTile(
-                  title: const Text('Автопереход к следующей серии'),
-                  value: preferences.autoNext,
-                  onChanged: (value) =>
-                      changePreferences(preferences.copyWith(autoNext: value)),
-                ),
-                ListTile(
-                  title: const Text(openingSettings),
-                  subtitle: Text(preferences.opening.label),
-                  onTap: () => setState(() => sheet = openingSettings),
-                ),
-                ListTile(
-                  title: const Text(seekSettings),
-                  subtitle: Text('${preferences.seekSeconds} с'),
-                  onTap: () => setState(() => sheet = seekSettings),
-                ),
-                VideoBufferSetting(
-                  seconds: chosenBuffer,
-                  onChanged: savingBuffer
-                      ? null
-                      : (value) => setState(() => bufferDraft = value),
-                  onChangeEnd: applyBuffer,
-                ),
-              ],
-              if (sheet == openingSettings)
-                for (final mode in OpeningSkipMode.values)
-                  option(
-                    mode.label,
-                    () => changePreferences(
-                      preferences.copyWith(opening: mode),
-                      closeChoices: true,
+    final playerOptions =
+        sheet == openingSettings ||
+        sheet == seekSettings ||
+        sheet == 'Статистика' ||
+        sheet == 'Скорость' ||
+        sheet == 'Качество' && error == null;
+    final initialized = video?.value.isInitialized == true && error == null;
+    final hasQuality = streams.isNotEmpty && quality < streams.length;
+    final online = sources.isEmpty || sources[source]['name'] != downloadPlayer;
+    void open(String title) => setState(() => sheet = title);
+    Widget option(String text, VoidCallback fn, {bool selected = false}) =>
+        PanelChoice(text, selected: selected, onTap: fn);
+    return PlayerPanel(
+      header: PanelHeader(
+        sheet!,
+        closeLabel: 'Закрыть настройки',
+        onClose: exit,
+        backLabel: 'К настройкам плеера',
+        onBack: playerOptions ? () => open('Настройки') : null,
+      ),
+      child: ListView(
+        key: ValueKey(sheet),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: [
+          if (sheet == 'Настройки')
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Column(
+                children: [
+                  if (online)
+                    PanelSetting(
+                      'Качество',
+                      Icons.high_quality_outlined,
+                      value: hasQuality
+                          ? '${streams[quality]['quality'] ?? 'Авто'}'
+                          : error == null
+                          ? 'Получаем варианты…'
+                          : 'Нет вариантов',
+                      onTap: hasQuality ? () => open('Качество') : null,
                     ),
-                    selected: mode == preferences.opening,
+                  PanelSetting(
+                    'Скорость',
+                    Icons.speed_rounded,
+                    value: '${preferences.speed}×',
+                    onTap: () => open('Скорость'),
                   ),
-              if (sheet == seekSettings)
-                for (final seconds in PlayerPreferences.seekSteps)
-                  option(
-                    '$seconds с',
-                    () => changePreferences(
-                      preferences.copyWith(seekSeconds: seconds),
-                      closeChoices: true,
-                    ),
-                    selected: seconds == preferences.seekSeconds,
+                  PanelSetting(
+                    'Статистика',
+                    Icons.insights_rounded,
+                    value: initialized ? null : 'Доступна после запуска видео',
+                    onTap: initialized ? () => open('Статистика') : null,
                   ),
-              if (sheet == 'Скорость')
-                for (final rate in PlayerPreferences.speeds)
-                  option('$rate×', () {
-                    unawaited(
-                      changePreferences(preferences.copyWith(speed: rate)),
-                    );
-                    video?.setPlaybackSpeed(rate);
-                    setState(() => sheet = null);
-                    showControls();
-                  }, selected: rate == preferences.speed),
-              if (sheet == 'Качество')
-                for (var i = 0; i < streams.length; i++)
-                  option('${streams[i]['quality']}', () {
-                    unawaited(
-                      changePreferences(
-                        preferences.copyWith(
-                          quality: '${streams[i]['quality']}',
-                        ),
+                  const Divider(
+                    height: 18,
+                    indent: 10,
+                    endIndent: 10,
+                    color: Colors.white12,
+                  ),
+                  SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                    title: const Text(
+                      'Автопереход к следующей серии',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
                       ),
-                    );
-                    if (i == quality) {
-                      unawaited(exit());
-                    } else {
-                      unawaited(switchTo(variant: i));
-                    }
-                  }, selected: i == quality),
-            ],
-          ),
-        ),
+                    ),
+                    value: preferences.autoNext,
+                    onChanged: (value) => changePreferences(
+                      preferences.copyWith(autoNext: value),
+                    ),
+                  ),
+                  PanelSetting(
+                    openingSettings,
+                    Icons.skip_next_rounded,
+                    value: preferences.opening.label,
+                    onTap: () => open(openingSettings),
+                  ),
+                  PanelSetting(
+                    seekSettings,
+                    Icons.fast_forward_rounded,
+                    value: '${preferences.seekSeconds} с',
+                    onTap: () => open(seekSettings),
+                  ),
+                  const Divider(
+                    height: 18,
+                    indent: 10,
+                    endIndent: 10,
+                    color: Colors.white12,
+                  ),
+                  VideoBufferSetting(
+                    seconds: chosenBuffer,
+                    onChanged: savingBuffer
+                        ? null
+                        : (value) => setState(() => bufferDraft = value),
+                    onChangeEnd: applyBuffer,
+                  ),
+                ],
+              ),
+            ),
+          if (sheet == 'Статистика')
+            if (initialized)
+              PlaybackStats(video!)
+            else
+              const ListTile(
+                title: Text('Статистика появится после запуска видео'),
+              ),
+          if (sheet == openingSettings)
+            for (final mode in OpeningSkipMode.values)
+              option(
+                mode.label,
+                () => changePreferences(
+                  preferences.copyWith(opening: mode),
+                  closeChoices: true,
+                ),
+                selected: mode == preferences.opening,
+              ),
+          if (sheet == seekSettings)
+            for (final seconds in PlayerPreferences.seekSteps)
+              option(
+                '$seconds с',
+                () => changePreferences(
+                  preferences.copyWith(seekSeconds: seconds),
+                  closeChoices: true,
+                ),
+                selected: seconds == preferences.seekSeconds,
+              ),
+          if (sheet == 'Скорость')
+            for (final rate in PlayerPreferences.speeds)
+              option('$rate×', () {
+                unawaited(changePreferences(preferences.copyWith(speed: rate)));
+                setState(() => sheet = null);
+                showControls();
+              }, selected: rate == preferences.speed),
+          if (sheet == 'Качество')
+            for (var i = 0; i < streams.length; i++)
+              option('${streams[i]['quality']}', () {
+                unawaited(
+                  changePreferences(
+                    preferences.copyWith(quality: '${streams[i]['quality']}'),
+                  ),
+                );
+                if (i == quality && error == null) {
+                  unawaited(exit());
+                } else {
+                  unawaited(switchTo(variant: i));
+                }
+              }, selected: i == quality),
+        ],
       ),
     );
   }
@@ -696,28 +1344,33 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     };
     return EpisodeSelectionPanel(
       key: ValueKey(title),
-      header: ListTile(
-        title: Text(title),
-        leading: title != episodeMenu
-            ? IconButton(
-                tooltip: 'К списку серий',
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => setState(() => sheet = episodeMenu),
-              )
+      header: PanelHeader(
+        title,
+        closeLabel: 'Закрыть выбор серии',
+        onClose: exit,
+        detail: title == episodeMenu
+            ? '${episode + 1} / ${episodes.length}'
             : null,
-        trailing: IconButton(
-          tooltip: 'Закрыть выбор серии',
-          icon: const Icon(Icons.close),
-          onPressed: exit,
-        ),
+        backLabel: 'К списку серий',
+        onBack: title == episodeMenu
+            ? null
+            : () => setState(() => sheet = episodeMenu),
       ),
       shortcuts: [
-        if (title == episodeMenu)
-          for (final name in [sourceMenu, voiceMenu])
-            ListTile(
-              title: Text(name),
-              onTap: () => setState(() => sheet = name),
-            ),
+        if (title == episodeMenu) ...[
+          PanelShortcut(
+            label: sourceMenu,
+            icon: Icons.live_tv_rounded,
+            value: '${sources[source]['name']}',
+            onTap: () => setState(() => sheet = sourceMenu),
+          ),
+          PanelShortcut(
+            label: voiceMenu,
+            icon: Icons.graphic_eq_rounded,
+            value: '${dubbers[dub]['name']}',
+            onTap: () => setState(() => sheet = voiceMenu),
+          ),
+        ],
       ],
       labels: labels,
       selected: selected,
@@ -734,11 +1387,17 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final v = video?.value;
-    final ready = v?.isInitialized == true;
+    final ready =
+        error == null && v?.hasError != true && v?.isInitialized == true;
     final loading = !ready || v?.isBuffering == true;
     final countdown = nextEpisodeSeconds;
-    final episodesAvailable = episodes.isNotEmpty;
-    final showHeaderControls = controls || !ready;
+    final episodesAvailable = prepared && episodes.isNotEmpty;
+    final showHeaderControls = controls || loading;
+    final screen = MediaQuery.sizeOf(context).aspectRatio;
+    final cover = ready
+        ? math.max(screen / v!.aspectRatio, v.aspectRatio / screen)
+        : 1.0;
+    final maxZoom = cover.clamp(1.0, 4.0);
     return PopScope(
       canPop: leaving,
       onPopInvokedWithResult: (popped, _) {
@@ -746,214 +1405,301 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       },
       child: Scaffold(
         backgroundColor: Colors.black,
-        body: OrientationBuilder(
-          builder: (_, orientation) {
-            if (!pictureInPicture && orientation == Orientation.portrait)
-              return const SizedBox.expand();
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                if (ready)
-                  Center(
-                    child: AspectRatio(
-                      aspectRatio: v!.aspectRatio,
-                      child: VideoPlayer(video!),
-                    ),
+        // Some Android windows cannot rotate, even when landscape was requested.
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (ready)
+              Center(
+                child: AspectRatio(
+                  aspectRatio: v!.aspectRatio,
+                  child: Transform.scale(
+                    scale: pictureInPicture ? 1 : zoom.clamp(1.0, maxZoom),
+                    child: VideoPlayer(video!),
                   ),
-                if (!pictureInPicture) ...[
-                  IgnorePointer(
-                    child: AnimatedOpacity(
-                      opacity: controls ? 1 : 0,
-                      duration: const Duration(milliseconds: 180),
-                      child: const DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Color(0xb3000000),
-                              Colors.transparent,
-                              Colors.transparent,
-                              Color(0xd9000000),
-                            ],
-                            stops: [0, 0.22, 0.70, 1],
-                          ),
-                        ),
+                ),
+              ),
+            if (!pictureInPicture) ...[
+              IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: showHeaderControls ? 1 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  child: const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0xb3000000),
+                          Colors.transparent,
+                          Colors.transparent,
+                          Color(0xd9000000),
+                        ],
+                        stops: [0, 0.22, 0.70, 1],
                       ),
                     ),
                   ),
-                  PlayerSeekGestures(
-                    controller: video,
-                    pendingPosition: tapSeekPosition,
-                    stepSeconds: preferences.seekSeconds,
-                    onSeek: seekByTap,
-                    onSingleTap: () {
-                      if (sheet != null || leaving) return;
-                      controlsHiddenAfterSeek = false;
-                      if (controls) {
-                        setState(() => controls = false);
-                      } else {
-                        showControls();
-                      }
-                    },
-                  ),
-                  if (error != null || v?.hasError == true)
-                    Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            error ?? 'Ошибка воспроизведения',
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                ),
+              ),
+              GestureDetector(
+                onScaleStart: (_) => initialZoom = zoom.clamp(1.0, maxZoom),
+                onScaleUpdate: (d) {
+                  if (!ready || d.pointerCount < 2 || sheet != null) return;
+                  setState(
+                    () => zoom = (initialZoom * d.scale).clamp(1.0, maxZoom),
+                  );
+                },
+                child: PlayerSeekGestures(
+                  controller: error == null ? video : null,
+                  pendingPosition: tapSeekPosition,
+                  stepSeconds: preferences.seekSeconds,
+                  onSeek: seekByTap,
+                  onSingleTap: () {
+                    if (sheet != null || leaving || loading) return;
+                    if (controls) {
+                      setState(() => controls = false);
+                    } else {
+                      showControls();
+                    }
+                  },
+                ),
+              ),
+              if (error != null || v?.hasError == true)
+                Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 32,
+                      vertical: 48,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          error ??
+                              failureMessage(
+                                v?.errorDescription,
+                                'Ошибка воспроизведения',
+                              ),
+                          textAlign: TextAlign.center,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        if (retryTimer != null)
+                          Text('Переподключение · попытка $retries из 3'),
+                        TextButton(
+                          onPressed: () {
+                            if (prepared) {
+                              unawaited(
+                                load(
+                                  resumeSaved:
+                                      episodes.isEmpty ||
+                                      !sessionPositions.containsKey(streamKey),
+                                ),
+                              );
+                            } else {
+                              setState(() => error = null);
+                              unawaited(prepare());
+                            }
+                          },
+                          child: const Text('Повторить'),
+                        ),
+                        if (streams.length > 1 && episodes.isNotEmpty)
                           TextButton(
-                            onPressed: () => load(),
-                            child: const Text('Повторить'),
+                            onPressed: () => setState(() => sheet = 'Качество'),
+                            child: const Text('Выбрать качество'),
                           ),
-                          if (sources.length > 1)
-                            TextButton(
-                              onPressed: () =>
-                                  setState(() => sheet = sourceMenu),
-                              child: const Text('Выбрать источник'),
+                        TextButton.icon(
+                          onPressed: _copyPlaybackReport,
+                          icon: const Icon(Icons.copy_rounded, size: 18),
+                          label: const Text('Скопировать отчёт'),
+                        ),
+                        if (sources.length > 1)
+                          TextButton(
+                            onPressed: () => setState(() => sheet = sourceMenu),
+                            child: const Text('Выбрать источник'),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ControlTransition(
+                visible: showHeaderControls,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: SafeArea(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: kMinInteractiveDimension,
+                      ),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            tooltip: 'Выйти из плеера',
+                            onPressed: exit,
+                            icon: const Icon(Icons.arrow_back),
+                          ),
+                          Expanded(
+                            child: Text(
+                              widget.anime['title'],
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
+                          ),
+                          if (episodesAvailable || !prepared && error == null)
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth:
+                                    MediaQuery.sizeOf(context).width * .40,
+                              ),
+                              child: TextButton(
+                                onPressed: episodesAvailable
+                                    ? () => setState(() => sheet = episodeMenu)
+                                    : null,
+                                style: TextButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  minimumSize: const Size(48, 48),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.format_list_numbered_rounded,
+                                      size: 19,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        episodesAvailable
+                                            ? 'Серия ${current['number']}'
+                                            : 'Серии',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const Icon(
+                                      Icons.expand_more_rounded,
+                                      size: 18,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          IconButton(
+                            onPressed: () =>
+                                setState(() => sheet = 'Настройки'),
+                            tooltip: 'Настройки плеера',
+                            icon: const Icon(Icons.settings),
+                          ),
                         ],
                       ),
                     ),
-                  if (showHeaderControls)
-                    Align(
-                      alignment: Alignment.topCenter,
-                      child: SafeArea(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            minHeight: kMinInteractiveDimension,
-                          ),
-                          child: Row(
-                            children: [
-                              IconButton(
-                                onPressed: exit,
-                                icon: const Icon(Icons.arrow_back),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  widget.anime['title'],
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              if (controls && episodesAvailable)
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                  ),
-                                  child: FilledButton(
-                                    onPressed: () =>
-                                        setState(() => sheet = episodeMenu),
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: playerControlBackground,
-                                      foregroundColor: Colors.white,
-                                      side: BorderSide.none,
-                                    ),
-                                    child: Text('Серия ${current['number']}'),
-                                  ),
-                                ),
-                              if (ready && controls)
-                                IconButton(
-                                  onPressed: () =>
-                                      setState(() => sheet = 'Настройки'),
-                                  tooltip: 'Настройки плеера',
-                                  icon: const Icon(Icons.settings),
-                                ),
-                            ],
-                          ),
+                  ),
+                ),
+              ),
+              if (error == null && v?.hasError != true)
+                ControlTransition(
+                  visible: controls || loading,
+                  child: EpisodeControls(
+                    isPlaying: v?.isPlaying == true,
+                    isLoading: loading,
+                    showEpisodeNavigation: ready && (controls || !loading),
+                    onPrevious: adjacent(-1) != null
+                        ? () => moveEpisode(-1)
+                        : null,
+                    onPlayPause: () {
+                      retryAutoplay = video?.value.isPlaying != true;
+                      unawaited(
+                        _control(
+                          (v) => v.value.isPlaying ? v.pause() : v.play(),
                         ),
-                      ),
-                    ),
-                  if (error == null &&
-                      v?.hasError != true &&
-                      !controlsHiddenAfterSeek &&
-                      (controls || loading))
-                    EpisodeControls(
-                      isPlaying: v?.isPlaying == true,
-                      isLoading: loading,
-                      showEpisodeNavigation: ready && controls,
-                      onPrevious: episode > 0
-                          ? () => switchTo(ep: episode - 1)
-                          : null,
-                      onPlayPause: () {
-                        v?.isPlaying == true ? video?.pause() : video?.play();
-                        showControls();
-                      },
-                      onNext: episodesAvailable && episode + 1 < episodes.length
-                          ? () => switchTo(ep: episode + 1)
-                          : null,
-                    ),
-                  if (ready && controls)
-                    PlayerTimeline(
-                      video!,
-                      pendingPosition: tapSeekPosition,
-                      onScrub: tapSeekPosition == null
-                          ? null
-                          : () => setState(clearTapSeek),
-                    ),
-                  if (!controlsHiddenAfterSeek)
-                    Positioned(
-                      left: 20,
-                      right: 20 + MediaQuery.paddingOf(context).right,
-                      bottom: 64 + MediaQuery.paddingOf(context).bottom,
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: countdown != null && sheet == null
-                            ? Material(
-                                color: const Color(0xff141414),
-                                shape: const StadiumBorder(),
-                                child: Padding(
-                                  padding: const EdgeInsets.only(
-                                    left: 16,
-                                    right: 4,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          'Следующая серия через $countdown с',
-                                        ),
-                                      ),
-                                      TextButton(
-                                        onPressed: () =>
-                                            setState(cancelNextEpisode),
-                                        child: const Text('Отмена'),
-                                      ),
-                                    ],
+                      );
+                      showControls();
+                    },
+                    onNext: adjacent(1) != null ? () => moveEpisode(1) : null,
+                  ),
+                ),
+              if (ready && loading && !video!.dataSource.startsWith('file:'))
+                PlaybackStats(video!, compact: true),
+              if (ready)
+                ControlTransition(
+                  visible: controls,
+                  child: PlayerTimeline(
+                    video!,
+                    pendingPosition: tapSeekPosition,
+                    key: ObjectKey(video),
+                    chapters: chaptersOf(current['skips'], v!.duration),
+                    remaining: remaining,
+                    onToggleTime: () {
+                      remaining = !remaining;
+                      showControls();
+                    },
+                    onScrub: startScrub,
+                    onSeek: seekByTap,
+                    onScrubEnd: endScrub,
+                  ),
+                ),
+              Positioned(
+                left: 20,
+                right: 20 + MediaQuery.paddingOf(context).right,
+                bottom: 64 + MediaQuery.paddingOf(context).bottom,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: countdown != null && sheet == null
+                      ? Material(
+                          color: const Color(0xff141414),
+                          shape: const StadiumBorder(),
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 16, right: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    'Следующая серия через $countdown с',
                                   ),
                                 ),
-                              )
-                            : OpeningPrompt(
-                                clock: opening,
-                                visible:
-                                    ready && hud && !leaving && sheet == null,
-                                onSkip: () => finishOpening(skip: true),
-                                onDismiss: finishOpening,
-                              ),
-                      ),
-                    ),
-                  if (sheet != null) ...[
-                    GestureDetector(
-                      onTap: exit,
-                      child: const ColoredBox(color: Colors.black54),
-                    ),
-                    if (sheet == episodeMenu ||
-                        sheet == sourceMenu ||
-                        sheet == voiceMenu)
-                      episodeSelection()
-                    else
-                      menu(),
-                  ],
-                ],
+                                TextButton(
+                                  onPressed: () => setState(cancelNextEpisode),
+                                  child: const Text('Отмена'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : OpeningPrompt(
+                          clock: opening,
+                          visible:
+                              ready &&
+                              hud &&
+                              !scrubbing &&
+                              !leaving &&
+                              sheet == null,
+                          onSkip: () => finishOpening(skip: true),
+                          onDismiss: finishOpening,
+                        ),
+                ),
+              ),
+              if (sheet != null) ...[
+                GestureDetector(
+                  onTap: exit,
+                  child: const ColoredBox(color: Colors.black54),
+                ),
+                Entrance(
+                  revision: sheet,
+                  offset: const Offset(30, 0),
+                  child:
+                      (sheet == episodeMenu ||
+                          sheet == sourceMenu ||
+                          sheet == voiceMenu)
+                      ? episodeSelection()
+                      : menu(),
+                ),
               ],
-            );
-          },
+            ],
+          ],
         ),
       ),
     );

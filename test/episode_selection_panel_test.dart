@@ -46,9 +46,20 @@ void main() {
     expectCentered('Серия 25');
 
     await open(0);
-    expectCentered('Серия 1');
+    expect(find.text('Серия 1').hitTestable(), findsOneWidget);
+    expect(
+      tester.widget<ListView>(find.byType(ListView)).controller!.offset,
+      0,
+    );
+    expect(tester.getTopLeft(find.text('Серия 1')).dy, lessThan(200));
     await open(49);
-    expectCentered('Серия 50');
+    expect(find.text('Серия 50').hitTestable(), findsOneWidget);
+    final position = tester
+        .widget<ListView>(find.byType(ListView))
+        .controller!
+        .position;
+    expect(position.pixels, position.maxScrollExtent);
+    expect(tester.getTopLeft(find.text('Серия 50')).dy, greaterThan(500));
   });
 
   testWidgets(

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
+import '../../core/failure_message.dart';
 import '../library/collections.dart';
 
 const _sortOptions = {
@@ -90,30 +91,39 @@ class _CatalogFilterSheetState extends State<CatalogFilterSheet> {
     final ascending = draft['sort_forward'] as bool? ?? sort == 'title';
     final minRating = draft['min_rating'] as int? ?? 0;
     final maxRating = draft['max_rating'] as int? ?? 10;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final compact = MediaQuery.sizeOf(context).height - keyboard < 260;
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      padding: EdgeInsets.only(bottom: keyboard),
       child: FractionallySizedBox(
-        heightFactor: .88,
+        heightFactor: compact ? 1 : .88,
         child: SafeArea(
           top: false,
           child: Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Фильтры каталога',
-                        style: Theme.of(context).textTheme.titleLarge,
+              if (!compact)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Фильтры каталога',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
                       ),
-                    ),
-                    TextButton(onPressed: reset, child: const Text('Сбросить')),
-                  ],
+                      TextButton(
+                        onPressed: reset,
+                        child: const Text('Сбросить'),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
               Expanded(
+                key: const ValueKey('catalog-filter-list'),
                 child: ListView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   children: [
                     ExpansionTile(
@@ -206,21 +216,31 @@ class _CatalogFilterSheetState extends State<CatalogFilterSheet> {
                   ],
                 ),
               ),
-              if (invalidYear)
+              if (invalidYear && !compact)
                 Text(
                   'Введите год четырьмя цифрами',
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: apply,
-                    child: const Text('Применить'),
+              if (compact && keyboard > 0)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: () => FocusScope.of(context).unfocus(),
+                    icon: const Icon(Icons.keyboard_hide_outlined),
+                    label: const Text('Скрыть клавиатуру'),
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: apply,
+                      child: const Text('Применить'),
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
@@ -241,6 +261,7 @@ class _CatalogFilterSheetState extends State<CatalogFilterSheet> {
         return ListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Не удалось загрузить жанры'),
+          subtitle: Text(failureMessage(snapshot.error, 'Попробуйте ещё раз.')),
           trailing: TextButton(
             onPressed: () => setState(() => genres = null),
             child: const Text('Повторить'),

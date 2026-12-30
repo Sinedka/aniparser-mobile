@@ -1,0 +1,16 @@
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -1704,11 +1704,10 @@
+                    v->cur_seq_no,
+                    v->index);
+             if (segment_retries >= c->seg_max_retry) {
+-                av_log(v->parent, AV_LOG_WARNING, "Segment %"PRId64" of playlist %d failed too many times, skipping\n",
++                av_log(v->parent, AV_LOG_ERROR, "Segment %"PRId64" of playlist %d failed too many times\n",
+                        v->cur_seq_no,
+                        v->index);
+-                v->cur_seq_no++;
+-                segment_retries = 0;
++                return ret;
+             } else {
+                 segment_retries++;
+             }

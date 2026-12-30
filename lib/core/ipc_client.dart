@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../diagnostics/journal.dart';
 import 'core_api.dart';
+import 'failure_message.dart';
 
 class IpcClient {
   const IpcClient(this.endpoint);
@@ -36,14 +37,17 @@ class IpcClient {
         timeout: const Duration(seconds: 5),
       );
       socket.writeln(jsonEncode({'id': 1, 'method': method, ...args}));
-      await socket.flush();
+      await socket.flush().timeout(const Duration(seconds: 5));
       final lines = socket
           .cast<List<int>>()
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .timeout(const Duration(seconds: 60));
       await for (final line in lines) {
-        final reply = jsonDecode(line) as RecordData;
+        final reply = jsonDecode(line);
+        if (reply is! RecordData || reply['ok'] is! bool) {
+          throw const FormatException('Invalid IPC response');
+        }
         if (reply['id'] != 1)
           throw const FormatException('Unexpected IPC reply ID');
         if (reply['ok'] != true) {
@@ -54,7 +58,10 @@ class IpcClient {
             return cached;
           }
           log(result, level: LogLevel.error);
-          throw StateError(reply['error']?.toString() ?? 'Ошибка ядра');
+          throw CoreFailure(
+            reply['error']?.toString() ?? 'Ошибка ядра',
+            (reply['status'] as num?)?.toInt(),
+          );
         }
         if (reply['refreshing'] != true) {
           log('ответ');
@@ -81,6 +88,8 @@ class IpcClient {
         return cached;
       }
       log(result, level: LogLevel.error);
+      if (error is SocketException)
+        throw CoreFailure('IPC: ${error.message}', null);
       rethrow;
     } on TimeoutException {
       if (cached != null) {
@@ -91,6 +100,7 @@ class IpcClient {
       rethrow;
     } on FormatException {
       log('Неверный формат ответа', level: LogLevel.error);
+      if (cached != null) return cached;
       rethrow;
     } finally {
       // Upstream releases all subscriptions belonging to a disconnected client.
@@ -206,6 +216,8 @@ class IpcClient {
         return (await request('${add ? 'add' : 'remove'}$suffix', animeId))[add
             ? 'added'
             : 'removed'];
+      case 'savedProgress':
+        return (await request('getAnimeSaveData', animeId))['save_data'];
       case 'progress':
         return (await request('updateAnimeSaveData', {
           ...animeId,
@@ -218,8 +230,21 @@ class IpcClient {
         return (await request('getVideoOptions', {
           'iframe': args['iframe'],
         }))['qualities'];
-      case 'anilibria':
-        return request('getAnilibriaVideos', animeId);
+      case 'listDownloads':
+        return (await request(method))['files'];
+      case 'downloadVideos':
+        return (await request(method, {
+          ...animeId,
+          'player': args['player'],
+          'dubber': args['dubber'],
+          'episodes': args['episodes'],
+          if (args['sequential'] == true) 'sequential': true,
+        }))['job_id'];
+      case 'removeDownload':
+        return request(method, {...animeId, 'path': args['path']});
+      case 'interruptDownload':
+      case 'getDownloadStatus':
+        return request(method, {'job_id': args['job_id']});
       default:
         throw UnsupportedError('Unknown core operation: $method');
     }

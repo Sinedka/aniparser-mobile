@@ -1,6 +1,12 @@
 package ru.aniparser.aniparser_mobile
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
+import android.net.Uri
+import android.os.PowerManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -15,13 +21,17 @@ import android.system.Os
 import android.util.Base64
 import android.util.Log
 import java.io.File
+import java.nio.file.Files
 import java.security.KeyStore
 import java.util.concurrent.Executors
+import java.util.zip.ZipInputStream
 
 class CoreService : Service() {
     companion object {
         private val lifecycle = Executors.newSingleThreadExecutor()
         const val READY = 1
+        private const val DOWNLOADS = "downloads"
+        private const val NOTIFICATION_ID = 2
         const val READ_LOGS = 2
         const val CLEAR_LOGS = 3
         const val LOGS = "logs"
@@ -104,8 +114,105 @@ class CoreService : Service() {
 
     override fun onBind(intent: Intent): IBinder = readiness.binder
 
+    private val downloads by lazy { BackgroundDownloads(this) }
+    private val main = Handler(Looper.getMainLooper())
+    private var generation = 0
+    private val wakeLock by lazy {
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AniParser:downloads")
+            .apply { setReferenceCounted(false) }
+    }
+
+    private fun notification(text: String, total: Int = 0, done: Int = 0): Notification {
+        val open = Intent(Intent.ACTION_VIEW, Uri.parse("app://aniparser/downloads"), this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return Notification.Builder(this, DOWNLOADS)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Загрузки AniParser")
+            .setContentText(text)
+            .setProgress(total, done, total == 0)
+            .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        try {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(DOWNLOADS, "Загрузки", NotificationManager.IMPORTANCE_LOW)
+            )
+            startForeground(NOTIFICATION_ID, notification("Подготовка загрузок"))
+        } catch (e: RuntimeException) {
+            Log.e("AniParser", "Cannot start foreground downloads", e)
+            lifecycle.execute { downloads.interruptPending() }
+            finishDownloads(startId)
+            return START_NOT_STICKY
+        }
+        generation = startId
+        main.removeCallbacks(poll)
+        main.post(poll)
+        return START_STICKY
+    }
+
+    private val poll = object : Runnable {
+        override fun run() {
+            val id = generation
+            lifecycle.execute {
+                val status = try {
+                    downloads.poll(running)
+                } catch (e: Exception) {
+                    Log.e("AniParser", "Background queue unavailable", e)
+                    downloads.interruptPending()
+                    main.post { if (generation == id) finishDownloads(id) }
+                    return@execute
+                }
+                main.post {
+                    // A newly arrived request supersedes a pending idle shutdown.
+                    if (generation != id) return@post
+                    if (!status.pending) {
+                        finishDownloads(id)
+                        return@post
+                    }
+                    if (status.waiting) {
+                        releaseLock()
+                    } else if (!wakeLock.isHeld) {
+                        wakeLock.acquire(600_000L)
+                    }
+                    val message = if (status.waiting) "Ожидание сети"
+                        else "Скачано серий: ${status.done} из ${status.total}"
+                    getSystemService(NotificationManager::class.java).notify(
+                        NOTIFICATION_ID, notification(message, status.total, status.done)
+                    )
+                    main.postDelayed(this, if (status.waiting) 5000L else 1000L)
+                }
+            }
+        }
+    }
+
+    private fun releaseLock() {
+        if (wakeLock.isHeld) wakeLock.release()
+    }
+
+    private fun finishDownloads(id: Int) {
+        generation = 0
+        main.removeCallbacks(poll)
+        releaseLock()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelfResult(id)
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        lifecycle.execute { downloads.interruptPending() }
+        finishDownloads(generation)
+    }
+
     override fun onDestroy() {
+        generation = 0
+        main.removeCallbacks(poll)
+        releaseLock()
         lifecycle.execute {
+            downloads.close()
             if (running) {
                 record("Остановка сервиса ядра")
                 stopServer()
@@ -117,6 +224,14 @@ class CoreService : Service() {
 
     private fun prepareEnvironment() {
         Os.setenv("ANIPARSER_DATA_DIR", filesDir.absolutePath, true)
+        val ffmpeg = File(applicationInfo.nativeLibraryDir, "libaniparser_ffmpeg.so")
+        Os.setenv("ANIPARSER_FFMPEG", ffmpeg.absolutePath, true)
+        Os.unsetenv("ANIPARSER_PYTHON_HOME")
+        try {
+            Os.setenv("ANIPARSER_PYTHON_HOME", preparePython().absolutePath, true)
+        } catch (error: Exception) {
+            Log.e("AniParser", "Could not prepare yt-dlp runtime", error)
+        }
         // Native OpenSSL consumes PEM trust anchors. Use Android's system CAs.
         val store = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
         val temp = File.createTempFile("trust-", ".pem", cacheDir)
@@ -130,5 +245,38 @@ class CoreService : Service() {
         val bundle = File(cacheDir, "aniparser-system-ca.pem")
         Os.rename(temp.absolutePath, bundle.absolutePath)
         Os.setenv("SSL_CERT_FILE", bundle.absolutePath, true)
+    }
+
+    private fun preparePython(): File {
+        val abi = when (val architecture = System.getProperty("os.arch")) {
+            "aarch64", "arm64" -> "arm64-v8a"
+            "x86_64", "amd64" -> "x86_64"
+            else -> error("Unsupported media runtime architecture: $architecture")
+        }
+        val asset = "aniparser-python/$abi"
+        val version = assets.open("$asset.version").bufferedReader().use { it.readText().trim() }
+        val runtime = File(noBackupFilesDir, "media-python-$abi-$version")
+        if (runtime.isDirectory) return runtime
+
+        val staging = Files.createTempDirectory(noBackupFilesDir.toPath(), "media-python-").toFile()
+        try {
+            ZipInputStream(assets.open("$asset.zip").buffered()).use { archive ->
+                while (true) {
+                    val entry = archive.nextEntry ?: break
+                    val target = staging.toPath().resolve(entry.name).normalize()
+                    check(target.startsWith(staging.toPath())) { "Invalid Python asset path" }
+                    if (entry.isDirectory) {
+                        Files.createDirectories(target)
+                    } else {
+                        Files.createDirectories(target.parent)
+                        Files.copy(archive, target)
+                    }
+                }
+            }
+            Os.rename(staging.absolutePath, runtime.absolutePath)
+            return runtime
+        } finally {
+            staging.deleteRecursively()
+        }
     }
 }

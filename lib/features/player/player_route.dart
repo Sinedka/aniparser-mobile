@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
+import '../../core/failure_message.dart';
+import '../downloads/download_queue.dart';
 import 'playback_sources.dart';
 import 'player_page.dart';
 
@@ -12,6 +14,7 @@ Future<void> openPlayer(
   List<RecordData>? availableSources,
   PlaybackSelection? selection,
 }) async {
+  final downloads = DownloadScope.read(context);
   try {
     await SystemChrome.setPreferredOrientations([
       DeviceOrientation.landscapeLeft,
@@ -28,11 +31,31 @@ Future<void> openPlayer(
             anime,
             availableSources: availableSources,
             selection: selection,
+            downloads: downloads,
           ),
         ),
       );
+  } on PlatformException catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            failureMessage(
+              error,
+              'Не удалось открыть плеер. Повторите попытку.',
+            ),
+          ),
+        ),
+      );
+    }
   } finally {
-    await SystemChrome.setPreferredOrientations([]);
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    try {
+      await Future.wait([
+        SystemChrome.setPreferredOrientations([]),
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge),
+      ]);
+    } on PlatformException {
+      // The parent screen is still usable if Android rejects the window hints.
+    }
   }
 }

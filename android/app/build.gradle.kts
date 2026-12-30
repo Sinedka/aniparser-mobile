@@ -15,6 +15,12 @@ android {
         version = "4.1.2"
     }
 
+    sourceSets.getByName("main").jniLibs.srcDir("../../out/android-ffmpeg/jniLibs")
+    sourceSets.getByName("main").jniLibs.srcDir("../../out/android-ytdlp/jniLibs")
+    sourceSets.getByName("main").assets.srcDir("../../out/android-ytdlp/assets")
+    // The core launches its media tools from nativeLibraryDir.
+    packaging.jniLibs.useLegacyPackaging = true
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -38,12 +44,17 @@ android {
         versionName = flutter.versionName
     }
 
-    buildTypes {
-        release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+    val signingDir = providers.environmentVariable("ANIPARSER_SIGNING_DIR").orNull
+    if (signingDir != null) {
+        signingConfigs.create("distribution") {
+            val directory = file(signingDir)
+            storeFile = directory.resolve("release.p12")
+            storeType = "PKCS12"
+            storePassword = directory.resolve("password").readText().trim()
+            keyAlias = "aniparser-mobile"
+            keyPassword = storePassword
         }
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("distribution")
     }
 }
 

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
+import '../../shared/widgets/quick_links.dart';
 import 'poster_shelf.dart';
 
 class HomePage extends StatelessWidget {
@@ -11,12 +12,18 @@ class HomePage extends StatelessWidget {
     key: const PageStorageKey('home'),
     slivers: [
       const SliverAppBar(
-        title: Text('AniParser'),
+        title: Text('AniParser', style: TextStyle(fontWeight: FontWeight.w700)),
+        actions: [DownloadShortcut()],
         primary: false,
         forceMaterialTransparency: true,
       ),
       SliverPadding(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          4,
+          16,
+          16 + MediaQuery.paddingOf(context).bottom,
+        ),
         sliver: SliverList.list(
           children: [
             PosterShelf(

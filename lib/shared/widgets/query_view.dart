@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
+import '../../core/failure_message.dart';
 
 class QueryView extends StatefulWidget {
   const QueryView(
@@ -58,7 +59,17 @@ class _QueryState extends State<QueryView> {
 
   @override
   Widget build(BuildContext context) {
-    if (hasData) return widget.render(data);
+    if (hasData) {
+      try {
+        return widget.render(data);
+      } on TypeError catch (failure) {
+        error = failure;
+      } on FormatException catch (failure) {
+        error = failure;
+      } on RangeError catch (failure) {
+        error = failure;
+      }
+    }
     if (error == null) {
       return Semantics(
         label: 'Загрузка',
@@ -71,13 +82,17 @@ class _QueryState extends State<QueryView> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            'Ошибка загрузки\n$error',
+            failureMessage(
+              error,
+              'Не удалось загрузить данные. Попробуйте ещё раз.',
+            ),
             textAlign: TextAlign.center,
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
           ),
           TextButton(
             onPressed: () => setState(() {
+              hasData = false;
               load();
             }),
             child: const Text('Повторить'),

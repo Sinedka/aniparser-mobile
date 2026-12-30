@@ -5,6 +5,7 @@ import '../../shared/widgets/anime_list.dart';
 import '../../shared/widgets/paged_anime_list.dart';
 import '../library/collections.dart';
 import 'catalog_filter_sheet.dart';
+import '../../shared/widgets/effects.dart';
 
 class SearchPage extends StatefulWidget {
   const SearchPage(
@@ -21,6 +22,15 @@ class SearchPage extends StatefulWidget {
 }
 
 class _SearchState extends State<SearchPage> {
+  final input = TextEditingController();
+  bool grid = false;
+  bool hasText = false;
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
   String query = '';
   late RecordData appliedFilters = widget.initialFilters;
   int searchRevision = 0;
@@ -31,8 +41,11 @@ class _SearchState extends State<SearchPage> {
 
   void updateValidation(String value) {
     final tooShort = isTooShort(value.trim());
-    if (showLengthError != tooShort) {
-      setState(() => showLengthError = tooShort);
+    if (showLengthError != tooShort || hasText != value.isNotEmpty) {
+      setState(() {
+        showLengthError = tooShort;
+        hasText = value.isNotEmpty;
+      });
     }
   }
 
@@ -44,6 +57,7 @@ class _SearchState extends State<SearchPage> {
     }
     setState(() {
       showLengthError = false;
+      hasText = value.isNotEmpty;
       query = text;
       searchRevision++;
     });
@@ -62,11 +76,20 @@ class _SearchState extends State<SearchPage> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) =>
-          CatalogFilterSheet(appliedFilters, loadGenres: loadGenreOptions),
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: .38),
+      elevation: 0,
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (_) => FrostedPanel(
+        radius: const BorderRadius.vertical(top: Radius.circular(26)),
+        child: CatalogFilterSheet(appliedFilters, loadGenres: loadGenreOptions),
+      ),
     );
     if (selected != null && mounted) {
       setState(() {
+        if (!isTooShort(input.text.trim())) query = input.text.trim();
         appliedFilters = selected;
         searchRevision++;
       });
@@ -78,6 +101,8 @@ class _SearchState extends State<SearchPage> {
     final params = {'query': query, ...appliedFilters};
     final excludesCollections = params.containsKey('exclude_collections');
     Widget results(int? collectionRevision) => AnimeList(
+      grid: grid,
+      emptyHint: 'Попробуйте другое название или измените фильтры',
       key: ValueKey((searchRevision, collectionRevision)),
       loadPage: (offset, onCached) async {
         final data = await loadCore(
@@ -95,25 +120,80 @@ class _SearchState extends State<SearchPage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.all(16),
-          child: TextField(
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.search),
-              labelText: 'Название аниме',
-              errorText: showLengthError ? 'Нужно минимум 3 символа' : null,
-              suffixIcon: widget.showCatalogFilters
-                  ? IconButton(
-                      tooltip: 'Фильтры',
-                      onPressed: filters,
-                      icon: const Icon(Icons.tune),
-                    )
-                  : null,
-            ),
-            onChanged: updateValidation,
-            onSubmitted: submit,
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: input,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    prefixIcon: IconButton(
+                      tooltip: 'Найти',
+                      icon: const Icon(Icons.search),
+                      onPressed: () {
+                        FocusScope.of(context).unfocus();
+                        submit(input.text);
+                      },
+                    ),
+                    hintText: 'Название',
+                    errorText: showLengthError
+                        ? 'Нужно минимум 3 символа'
+                        : null,
+                    errorMaxLines: 2,
+                    suffixIcon: !hasText
+                        ? null
+                        : IconButton(
+                            tooltip: 'Очистить поиск',
+                            icon: const Icon(Icons.close),
+                            onPressed: () {
+                              input.clear();
+                              submit('');
+                            },
+                          ),
+                  ),
+                  onChanged: updateValidation,
+                  onSubmitted: submit,
+                ),
+              ),
+              if (widget.showCatalogFilters)
+                IconButton(
+                  tooltip: 'Фильтры',
+                  onPressed: filters,
+                  icon: Badge(
+                    isLabelVisible: appliedFilters.isNotEmpty,
+                    backgroundColor: Theme.of(context).colorScheme.primary,
+                    child: const Icon(Icons.tune),
+                  ),
+                ),
+              LayoutToggle(grid, (value) => setState(() => grid = value)),
+            ],
           ),
         ),
+        if (widget.showCatalogFilters &&
+            appliedFilters.isNotEmpty &&
+            MediaQuery.viewInsetsOf(context).bottom == 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 8, 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Фильтры: ${appliedFilters.keys.where((key) => key != 'sort_forward').length}',
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                ),
+                TextButton.icon(
+                  icon: const Icon(Icons.close, size: 16),
+                  label: const Text('Сбросить фильтры'),
+                  onPressed: () => setState(() {
+                    appliedFilters = {};
+                    searchRevision++;
+                  }),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: excludesCollections
               ? ValueListenableBuilder(

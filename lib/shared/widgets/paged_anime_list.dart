@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
+import '../../core/failure_message.dart';
 
 // The native search and collection commands both return up to 50 records.
 const _pageSize = 50;
@@ -102,7 +103,10 @@ class _PagedAnimeListState extends State<PagedAnimeList> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Ошибка загрузки\n$error',
+                failureMessage(
+                  error,
+                  'Не удалось загрузить данные. Попробуйте ещё раз.',
+                ),
                 textAlign: TextAlign.center,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,

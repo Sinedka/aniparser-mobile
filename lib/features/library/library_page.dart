@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
+import '../../core/failure_message.dart';
 import '../../shared/anime_record.dart';
 import '../../shared/widgets/anime_list.dart';
 import '../../shared/widgets/paged_anime_list.dart';
+import '../../shared/widgets/quick_links.dart';
 import 'collections.dart';
 
 class LibraryPage extends StatefulWidget {
@@ -15,6 +17,7 @@ class LibraryPage extends StatefulWidget {
 }
 
 class _LibraryState extends State<LibraryPage> {
+  bool grid = false;
   late String group = groups.containsKey(widget.initial)
       ? widget.initial
       : 'history';
@@ -31,7 +34,14 @@ class _LibraryState extends State<LibraryPage> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Не удалось убрать аниме из списка\n$error')),
+          SnackBar(
+            content: Text(
+              failureMessage(
+                error,
+                'Не удалось убрать аниме из списка. Повторите попытку.',
+              ),
+            ),
+          ),
         );
       }
       return false;
@@ -41,9 +51,24 @@ class _LibraryState extends State<LibraryPage> {
   @override
   Widget build(BuildContext context) => Column(
     children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Мои списки',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+            LayoutToggle(grid, (value) => setState(() => grid = value)),
+            const DownloadShortcut(),
+          ],
+        ),
+      ),
       SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.all(8),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
         child: Row(
           children: [
             for (final entry in groups.entries)
@@ -65,6 +90,10 @@ class _LibraryState extends State<LibraryPage> {
             final collection = group;
             final colors = Theme.of(context).colorScheme;
             return AnimeList(
+              grid: grid,
+              emptyHint: collection == 'history'
+                  ? 'Здесь появятся начатые серии'
+                  : 'Добавьте аниме в этот список из его карточки',
               key: ValueKey((collection, revision)),
               loadPage: (offset, onCached) async => AnimePage.fromRows(
                 rows(

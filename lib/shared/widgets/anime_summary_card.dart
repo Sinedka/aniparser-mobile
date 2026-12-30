@@ -33,7 +33,10 @@ class AnimeSummaryCard extends StatelessWidget {
       color: colors.onSurfaceVariant,
     );
     final showMetrics = rating > 0 || views > 0;
-    const posterWidth = 92.0;
+    final posterWidth = (MediaQuery.sizeOf(context).width * .24).clamp(
+      72.0,
+      92.0,
+    );
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -51,7 +54,7 @@ class AnimeSummaryCard extends StatelessWidget {
                 SizedBox(width: posterWidth, child: AnimeCover(item)),
                 Expanded(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(
+                    constraints: BoxConstraints(
                       minHeight: posterWidth * 7 / 5,
                     ),
                     child: Padding(
@@ -75,7 +78,12 @@ class AnimeSummaryCard extends StatelessWidget {
                               ],
                               if (progress != null) ...[
                                 const SizedBox(height: 4),
-                                Text(progress, style: detailStyle),
+                                Text(
+                                  progress,
+                                  style: detailStyle?.copyWith(
+                                    color: colors.primary,
+                                  ),
+                                ),
                               ],
                             ],
                           ),

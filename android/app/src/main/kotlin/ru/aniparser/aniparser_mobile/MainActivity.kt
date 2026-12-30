@@ -21,6 +21,7 @@ import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
@@ -28,6 +29,8 @@ class MainActivity : FlutterActivity() {
     private var bound = false
     private var ready = false
     private lateinit var channel: MethodChannel
+    private var offlineMode: OfflineMode? = null
+    private var videoExport: VideoExport? = null
     private var pipChannel: MethodChannel? = null
     private var playerScreenChannel: MethodChannel? = null
     private var playerSettingsChannel: MethodChannel? = null
@@ -81,6 +84,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        offlineMode = OfflineMode(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        videoExport = VideoExport(this, flutterEngine.dartExecutor.binaryMessenger)
         playerScreenChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/player_screen")
         playerScreenChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -127,19 +132,43 @@ class MainActivity : FlutterActivity() {
         }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/ipc")
         channel.setMethodCallHandler { call, result ->
-            when (call.method) {
-                "coreLogs" -> readCoreLogs(result, clear = false)
-                "clearCoreLogs" -> readCoreLogs(result, clear = true)
-                "endpoint" -> if (ready) {
-                    result.success(CoreService.endpoint(this))
-                } else {
-                    waiting.add(result)
-                    if (!bound) {
-                        bound = bindService(Intent(this, CoreService::class.java), connection, Context.BIND_AUTO_CREATE)
-                        if (!bound) disconnect()
+            if (call.method == "coreLogs" || call.method == "clearCoreLogs") {
+                readCoreLogs(result, clear = call.method == "clearCoreLogs")
+            } else if (call.method == "startDownloads") {
+                try {
+                    startForegroundService(Intent(this, CoreService::class.java))
+                    result.success(null)
+                } catch (e: RuntimeException) {
+                    result.error("downloads", "Не удалось запустить загрузку. ${e.message}", null)
+                    return@setMethodCallHandler
+                }
+                if (Build.VERSION.SDK_INT >= 33 && call.arguments == true &&
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    val prefs = getPreferences(MODE_PRIVATE)
+                    if (!prefs.getBoolean("askedNotifications", false)) {
+                        prefs.edit().putBoolean("askedNotifications", true).apply()
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 71)
                     }
                 }
-                else -> result.notImplemented()
+            } else if (call.method == "downloadStorage") {
+                val disk = android.os.StatFs(filesDir.path)
+                result.success(mapOf(
+                    "free" to disk.availableBytes, "total" to disk.totalBytes,
+                    "version" to packageManager.getPackageInfo(packageName, 0).versionName, "sdk" to Build.VERSION.SDK_INT,
+                ))
+            } else if (call.method == "downloadIndex") {
+                result.success(File(filesDir, "mobile-downloads.json").absolutePath)
+            } else if (call.method != "endpoint") {
+                result.notImplemented()
+            } else if (ready) {
+                result.success(CoreService.endpoint(this))
+            } else {
+                waiting.add(result)
+                if (!bound) {
+                    bound = bindService(Intent(this, CoreService::class.java), connection, Context.BIND_AUTO_CREATE)
+                    if (!bound) disconnect()
+                }
             }
         }
     }
@@ -175,6 +204,14 @@ class MainActivity : FlutterActivity() {
         pipChannel?.invokeMethod("modeChanged", inPip)
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == VideoExport.REQUEST) {
+            videoExport?.picked(resultCode, data)
+        } else {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
     private fun readCoreLogs(result: MethodChannel.Result, clear: Boolean) {
         val binder = serviceBinder
         if (binder == null) {
@@ -197,6 +234,10 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        offlineMode?.close()
+        offlineMode = null
+        videoExport?.close()
+        videoExport = null
         playerScreenChannel?.setMethodCallHandler(null)
         playerScreenChannel = null
         window.clearFlags(FLAG_KEEP_SCREEN_ON)

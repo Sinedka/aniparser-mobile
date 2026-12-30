@@ -38,6 +38,7 @@ constructor(
     protected val surfaceProducer: SurfaceProducer?,
     exoPlayerProvider: () -> ExoPlayer
 ) : VideoPlayerInstanceApi {
+  var networkRate: NetworkRate? = null
   private var disposeHandler: (() -> Unit)? = null
   private var exoPlayerEventListener: ExoPlayerEventListener?
   val exoPlayer: ExoPlayer = exoPlayerProvider()
@@ -47,6 +48,7 @@ constructor(
 
   // TODO: Migrate to stable API, see https://github.com/flutter/flutter/issues/147039.
   init {
+    exoPlayer.setHandleAudioBecomingNoisy(true)
     exoPlayer.setMediaItem(mediaItem)
     exoPlayer.prepare()
     val listener = createExoPlayerEventListener(exoPlayer, surfaceProducer)

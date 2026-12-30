@@ -33,17 +33,34 @@ class SchedulePage extends StatelessWidget {
         final items = rows(data).toList()
           ..sort((a, b) => sortTime(a).compareTo(sortTime(b)));
         if (items.isEmpty) return const Center(child: Text('Расписание пусто'));
+        final now = DateTime.now();
+        final today = DateUtils.dateOnly(now);
+        String label(String day) {
+          for (final (n, text) in [
+            (0, 'Сегодня'),
+            (1, 'Завтра'),
+            (-1, 'Вчера'),
+          ]) {
+            final offset = DateUtils.addDaysToDate(today, n);
+            if (day == date(offset.millisecondsSinceEpoch ~/ 1000, day: true))
+              return '$text · $day';
+          }
+          return day;
+        }
+
+        final colors = Theme.of(context).colorScheme;
+        final styles = Theme.of(context).textTheme;
         return ListView.builder(
           padding: const EdgeInsets.all(16),
           itemCount: items.length,
           itemBuilder: (_, index) {
             final item = items[index];
-            final ep = item['episodes'] as RecordData;
+            final ep = item['episodes'] as RecordData? ?? {};
             final day = date(ep['next_date'], day: true);
             final header =
                 index == 0 ||
                 day !=
-                    date(items[index - 1]['episodes']['next_date'], day: true);
+                    date(items[index - 1]['episodes']?['next_date'], day: true);
             String count(dynamic n) => n is int && n > 0 ? '$n' : '?';
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -52,32 +69,87 @@ class SchedulePage extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     child: Text(
-                      day,
-                      style: Theme.of(context).textTheme.titleMedium,
+                      label(day),
+                      style: styles.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 Card(
-                  child: ListTile(
-                    leading: AnimeCover(item),
-                    title: Text(titleOf(item)),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if ((item['description'] as String?)?.isNotEmpty ==
-                            true)
-                          Text(
-                            item['description'],
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        Text(
-                          'Серии ${count(ep['aired'])} / ${count(ep['count'])}\nСлед. серия  ${date(ep['next_date'])}\nПрош. серия  ${date(ep['prev_date'])}',
-                        ),
-                      ],
-                    ),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
                     onTap: () => Navigator.pushNamed(
                       context,
                       '/anime/${item['anime_id']}',
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Row(
+                        children: [
+                          SizedBox(width: 62, child: AnimeCover(item)),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  titleOf(item),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: styles.titleMedium,
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 12,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    if (day != 'Без даты')
+                                      Semantics(
+                                        label: 'Время выхода',
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.schedule,
+                                              size: 16,
+                                              color: colors.primary,
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              date(ep['next_date'])
+                                                  .split(' ')
+                                                  .last,
+                                              style: styles.labelLarge
+                                                  ?.copyWith(
+                                                    color: colors.primary,
+                                                  ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    Text(
+                                      'Серии ${count(ep['aired'])} / ${count(ep['count'])}',
+                                      style: styles.bodySmall?.copyWith(
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (date(ep['prev_date']) != '—')
+                                  Text(
+                                    'Предыдущая · ${date(ep['prev_date'])}',
+                                    style: styles.bodySmall?.copyWith(
+                                      color: colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right, size: 18),
+                        ],
+                      ),
                     ),
                   ),
                 ),

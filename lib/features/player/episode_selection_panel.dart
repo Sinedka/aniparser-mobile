@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'player_panel.dart';
+
 const _rowHeight = 52.0;
 
 class EpisodeSelectionPanel extends StatelessWidget {
@@ -19,38 +21,53 @@ class EpisodeSelectionPanel extends StatelessWidget {
   final ValueChanged<int> onSelect;
 
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.centerRight,
-    child: SizedBox(
-      width: 280,
-      height: double.infinity,
-      child: Material(
-        color: const Color(0xff141414),
-        child: SafeArea(
-          child: Column(
-            children: [
-              for (final item in [header, ...shortcuts])
-                SizedBox(height: _rowHeight, child: item),
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) => _ChoiceList(
-                    key: ValueKey((
-                      selected,
-                      labels.length,
-                      constraints.maxHeight,
-                    )),
-                    labels: labels,
-                    selected: selected,
-                    onSelect: onSelect,
-                    viewport: constraints.maxHeight,
-                    headerHeight: _rowHeight * (shortcuts.length + 1),
+  Widget build(BuildContext context) => PlayerPanel(
+    header: header,
+    child: LayoutBuilder(
+      builder: (context, box) {
+        final shortcutsHeight = shortcuts.isEmpty
+            ? 0.0
+            : box.maxHeight < 158
+            ? 52.0
+            : 78.0;
+        final viewport = (box.maxHeight - shortcutsHeight).clamp(
+          0.0,
+          box.maxHeight,
+        );
+        return Column(
+          children: [
+            if (shortcuts.isNotEmpty)
+              SizedBox(
+                height: shortcutsHeight,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: shortcutsHeight == 52 ? 2 : 9,
+                  ),
+                  child: Row(
+                    spacing: 8,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (index, shortcut) in shortcuts.indexed)
+                        Expanded(flex: index == 0 ? 4 : 6, child: shortcut),
+                    ],
                   ),
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
+            Expanded(
+              child: _ChoiceList(
+                key: ValueKey((selected, labels.length, viewport)),
+                labels: labels,
+                selected: selected,
+                onSelect: onSelect,
+                viewport: viewport,
+                headerHeight: 57 + shortcutsHeight,
+                episodes: shortcuts.isNotEmpty,
+              ),
+            ),
+          ],
+        );
+      },
     ),
   );
 }
@@ -63,12 +80,14 @@ class _ChoiceList extends StatefulWidget {
     required this.onSelect,
     required this.viewport,
     required this.headerHeight,
+    required this.episodes,
   });
 
   final List<String> labels;
   final int selected;
   final ValueChanged<int> onSelect;
   final double viewport, headerHeight;
+  final bool episodes;
 
   @override
   State<_ChoiceList> createState() => _ChoiceListState();
@@ -76,7 +95,6 @@ class _ChoiceList extends StatefulWidget {
 
 class _ChoiceListState extends State<_ChoiceList> {
   late final ScrollController controller;
-  EdgeInsets padding = EdgeInsets.zero;
 
   @override
   void initState() {
@@ -90,11 +108,9 @@ class _ChoiceListState extends State<_ChoiceList> {
         viewport - _rowHeight / 2,
       );
       final desired = (widget.selected + 0.5) * _rowHeight - center;
-      final maxOffset = contentHeight - viewport;
-      final top = desired < 0 ? -desired : 0.0;
-      final bottom = desired > maxOffset ? desired - maxOffset : 0.0;
-      padding = EdgeInsets.only(top: top, bottom: bottom);
-      offset = desired + top;
+      // Keep the current row near the centre without padding the ends
+      // with empty rows that push neighbouring episodes off screen.
+      offset = desired.clamp(0.0, contentHeight - viewport);
     }
     controller = ScrollController(
       initialScrollOffset: offset,
@@ -111,19 +127,15 @@ class _ChoiceListState extends State<_ChoiceList> {
   @override
   Widget build(BuildContext context) => ListView.builder(
     controller: controller,
-    padding: padding,
+    padding: EdgeInsets.zero,
     itemCount: widget.labels.length,
     itemExtent: _rowHeight,
     itemBuilder: (context, index) {
       final selected = index == widget.selected;
-      return ListTile(
-        title: Text(
-          widget.labels[index],
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+      return PanelChoice(
+        widget.labels[index],
         selected: selected,
-        trailing: selected ? const Icon(Icons.check) : null,
+        episode: widget.episodes,
         onTap: () => widget.onSelect(index),
       );
     },

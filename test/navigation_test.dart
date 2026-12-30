@@ -73,7 +73,8 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Аккаунт'));
     await t.pumpAndSettle();
-    expect(find.text('В процессе'), findsOneWidget);
+    expect(find.text('Локальный профиль'), findsOneWidget);
+    expect(find.text('История просмотра'), findsOneWidget);
     await t.tap(find.text('Главная'));
     await t.pumpAndSettle();
     await t.tap(find.byIcon(Icons.menu));

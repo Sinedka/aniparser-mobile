@@ -188,7 +188,7 @@ void main() {
             streamRequests.add(args['iframe']);
             return [];
           }
-          if (method == 'anilibria') return {'episodes': []};
+          expect(method, isNot('anilibria'));
           return {
             'anime_id': 7,
             'title': 'Текущий тайтл',
@@ -200,6 +200,18 @@ void main() {
             ],
             'remote_ids': {'anilibria_alias': 'example'},
             'players': [
+              for (final name in ['AniLibria', 'Aksor Player', 'AKSOR'])
+                {
+                  'name': name,
+                  'dubbers': [
+                    {
+                      'name': 'Студия',
+                      'episodes': [
+                        {'number': '1', 'iframe_url': 'https://example.org/1'},
+                      ],
+                    },
+                  ],
+                },
               {'name': 'Пустой плеер', 'dubbers': []},
               {
                 'name': 'Доступный плеер',
@@ -276,6 +288,10 @@ void main() {
     expect(find.text('Серия 1'), findsOneWidget);
     final dropdowns = find.byType(DropdownButton<int>);
     expect(dropdowns, findsNWidgets(2));
+    expect(
+      tester.widget<DropdownButton<int>>(dropdowns.first).items,
+      hasLength(1),
+    );
     await tester.tap(dropdowns.last);
     await tester.pumpAndSettle();
     expect(find.text('Пустая озвучка'), findsNothing);

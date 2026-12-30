@@ -25,7 +25,7 @@ class EpisodeControls extends StatelessWidget {
   Widget build(BuildContext context) => Center(
     child: Row(
       mainAxisSize: MainAxisSize.min,
-      spacing: 32,
+      spacing: ((MediaQuery.sizeOf(context).width - 184) / 2).clamp(0.0, 32.0),
       children: [
         if (showEpisodeNavigation)
           _ControlCircle(
