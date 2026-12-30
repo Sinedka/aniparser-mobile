@@ -29,6 +29,7 @@ class AppShell extends StatefulWidget {
 class _ShellState extends State<AppShell> {
   late int tab = widget.initialTab;
   int direction = 1;
+  int profileGeneration = 0;
   final visited = <int>{};
   final tabHistory = <int>[];
 
@@ -50,10 +51,20 @@ class _ShellState extends State<AppShell> {
   Widget build(BuildContext context) {
     visited.add(tab);
     final pages = [
-      HomePage(widget.core),
+      KeyedSubtree(
+        key: ValueKey("home$profileGeneration"),
+        child: HomePage(widget.core),
+      ),
       SearchPage(widget.core, initialFilters: widget.initialSearchFilters),
-      LibraryPage(widget.core, widget.collection),
-      const AccountPage(),
+      KeyedSubtree(
+        key: ValueKey("library$profileGeneration"),
+        child: LibraryPage(widget.core, widget.collection),
+      ),
+      AccountPage(
+        widget.core,
+        active: tab == 3,
+        onProfile: () => setState(() => profileGeneration++),
+      ),
     ];
     return PopScope(
       canPop: tabHistory.isEmpty,

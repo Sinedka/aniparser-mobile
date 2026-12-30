@@ -39,6 +39,38 @@ class CoreService : Service() {
         fun endpoint(context: Context) = File(context.filesDir, "core.sock").absolutePath
     }
 
+    // Null reads, an empty array forgets, otherwise encrypt before committing.
+    @androidx.annotation.Keep
+    private fun session(value: ByteArray?): ByteArray {
+        val prefs = getSharedPreferences("account", MODE_PRIVATE)
+        val alias = "aniparser.session.v1"
+        if (value != null && value.isEmpty()) {
+            check(prefs.edit().clear().commit())
+            return byteArrayOf()
+        }
+        val saved = prefs.getString("session", null)
+        if (value == null && saved == null) return byteArrayOf()
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val key = store.getKey(alias, null) ?: javax.crypto.KeyGenerator
+            .getInstance("AES", "AndroidKeyStore").apply {
+                init(android.security.keystore.KeyGenParameterSpec.Builder(alias,
+                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                        android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
+            }.generateKey()
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        if (value == null) {
+            val bytes = Base64.decode(saved!!, Base64.NO_WRAP)
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key,
+                javax.crypto.spec.GCMParameterSpec(128, bytes, 0, 12))
+            return cipher.doFinal(bytes, 12, bytes.size - 12)
+        }
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+        val sealed = cipher.iv + cipher.doFinal(value)
+        check(prefs.edit().putString("session", Base64.encodeToString(sealed, Base64.NO_WRAP)).commit())
+        return byteArrayOf()
+    }
+
     private external fun startServer(endpoint: String): Boolean
     private external fun stopServer()
     private external fun captureCoreLogs()

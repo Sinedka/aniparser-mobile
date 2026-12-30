@@ -118,8 +118,8 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       setState(() => pictureInPicture = inPip);
     });
     unawaited(prepare());
-    saveTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (video?.value.isPlaying == true) unawaited(save());
+    saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (video?.value.isPlaying == true) unawaited(save(flush: false));
     });
   }
 
@@ -375,7 +375,7 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> save() {
+  Future<void> save({bool flush = true}) {
     final value = video?.value;
     if (value == null ||
         !value.isInitialized ||
@@ -391,6 +391,7 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       'dubber': key.$2,
       'episode': key.$3,
       'time': value.position.inSeconds,
+      if (flush) 'flush': true,
     };
     pendingSave = pendingSave.then((_) async {
       try {

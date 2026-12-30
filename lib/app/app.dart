@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/core_api.dart';
@@ -6,6 +8,7 @@ import '../diagnostics/journal.dart';
 import '../features/anime/anime_details_page.dart';
 import '../features/downloads/download_queue.dart';
 import '../features/downloads/downloads_page.dart';
+import '../features/library/collections.dart';
 import '../features/schedule/schedule_page.dart';
 import '../features/settings/logs_page.dart';
 import '../features/settings/player_settings_page.dart';
@@ -24,6 +27,28 @@ class AniParser extends StatefulWidget {
 }
 
 class _AniParserState extends State<AniParser> {
+  StreamSubscription<RecordData>? syncEvents;
+  int? remoteRevision;
+  void subscribe() {
+    syncEvents?.cancel();
+    remoteRevision = null;
+    if (widget.core != callCore) return;
+    syncEvents = watchAccount().listen((snapshot) {
+      final revision = snapshot['library_revision'] as int?;
+      if (remoteRevision != revision &&
+          (remoteRevision != null || (revision ?? 0) > 0)) {
+        libraryRevision.value++;
+      }
+      remoteRevision = revision;
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    subscribe();
+  }
+
   final _navigationJournal = _NavigationJournal();
   final offline = OfflineMode();
   late DownloadQueue downloads = DownloadQueue(widget.core);
@@ -32,6 +57,7 @@ class _AniParserState extends State<AniParser> {
   void didUpdateWidget(AniParser oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.core != widget.core) {
+      subscribe();
       downloads.dispose();
       downloads = DownloadQueue(widget.core);
     }
@@ -39,6 +65,7 @@ class _AniParserState extends State<AniParser> {
 
   @override
   void dispose() {
+    syncEvents?.cancel();
     offline.dispose();
     downloads.dispose();
     super.dispose();

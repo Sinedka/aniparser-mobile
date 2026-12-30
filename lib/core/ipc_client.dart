@@ -126,6 +126,15 @@ class IpcClient {
     );
     final animeId = {'anime_id': args['id']};
     switch (method) {
+      case 'register':
+      case 'login':
+      case 'logout':
+      case 'syncNow':
+      case 'getAccount':
+      case 'revokeDevice':
+      case 'requestPasswordReset':
+      case 'requestVerification':
+        return (await request(method, args))['account'];
       case 'hello':
         return request('hello');
       case 'appSettings':
@@ -225,6 +234,7 @@ class IpcClient {
           'dubber': args['dubber'],
           'episode': args['episode'],
           'time': args['time'],
+          if (args['flush'] == true) 'flush': true,
         }))['save_data'];
       case 'streams':
         return (await request('getVideoOptions', {
