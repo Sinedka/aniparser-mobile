@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/core_api.dart';
 import '../core/ipc_core.dart';
 import '../diagnostics/journal.dart';
+import '../features/account/notifications_page.dart';
 import '../features/anime/anime_details_page.dart';
 import '../features/downloads/download_queue.dart';
 import '../features/downloads/downloads_page.dart';
@@ -28,12 +29,17 @@ class AniParser extends StatefulWidget {
 
 class _AniParserState extends State<AniParser> {
   StreamSubscription<RecordData>? syncEvents;
+  final unread = ValueNotifier<int>(0);
   int? remoteRevision;
   void subscribe() {
     syncEvents?.cancel();
     remoteRevision = null;
+    unread.value = 0;
     if (widget.core != callCore) return;
     syncEvents = watchAccount().listen((snapshot) {
+      unread.value = snapshot['signed_in'] == true
+          ? snapshot['unread_notifications'] ?? 0
+          : 0;
       final revision = snapshot['library_revision'] as int?;
       if (remoteRevision != revision &&
           (remoteRevision != null || (revision ?? 0) > 0)) {
@@ -66,6 +72,7 @@ class _AniParserState extends State<AniParser> {
   @override
   void dispose() {
     syncEvents?.cancel();
+    unread.dispose();
     offline.dispose();
     downloads.dispose();
     super.dispose();
@@ -77,8 +84,13 @@ class _AniParserState extends State<AniParser> {
     scaffoldMessengerKey: widget.messengerKey,
     debugShowCheckedModeBanner: false,
     theme: appTheme,
-    builder: (_, child) =>
-        OfflineScope(offline, child: DownloadScope(downloads, child: child!)),
+    builder: (_, child) => NotificationScope(
+      notifier: unread,
+      child: OfflineScope(
+        offline,
+        child: DownloadScope(downloads, child: child!),
+      ),
+    ),
     navigatorObservers: [_navigationJournal],
     onGenerateRoute: (settings) {
       final core = widget.core;
@@ -142,6 +154,7 @@ class _NavigationJournal extends NavigatorObserver {
       'watch' => 'Плеер',
       'schedule' => 'Расписание',
       'downloads' => 'Загрузки',
+      'notifications' => 'Уведомления',
       'settings' => switch (path) {
         '/settings/logs' => 'Журналы',
         '/settings/player' => 'Настройки плеера',

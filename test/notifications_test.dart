@@ -1,0 +1,145 @@
+import 'package:aniparser_mobile/app/theme.dart';
+import 'package:aniparser_mobile/core/core_api.dart';
+import 'package:aniparser_mobile/core/failure_message.dart';
+import 'package:aniparser_mobile/features/account/notifications_page.dart';
+import 'package:aniparser_mobile/features/home/home_page.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+RecordData event(String kind, int seq) => {
+  'seq': seq,
+  'kind': kind,
+  'unread': true,
+  'username': 'mira',
+  'display_name': 'Мира',
+  'created': 1798600000,
+  'relation': 'private',
+  'anime_id': 42,
+  'title': kind == 'recommend' ? 'Небо' : '',
+};
+
+void main() {
+  testWidgets(
+    'Bell sits left of downloads and reflects incoming and read snapshots',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 640);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final count = ValueNotifier(0);
+      addTearDown(count.dispose);
+      final item = event('recommend', 17);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: appTheme,
+          builder: (_, child) =>
+              NotificationScope(notifier: count, child: child!),
+          home: Scaffold(
+            drawer: const Drawer(),
+            body: HomePage((method, args) async {
+              if (method != 'friends') return <RecordData>[];
+              if (args['action'] == 'read_all') {
+                expect(args['seq'], 17);
+                count.value = 0;
+                item['unread'] = false;
+              }
+              return {
+                'notifications': [item],
+              };
+            }),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final bell = find.byType(NotificationBell);
+      Badge badge() => t.widget<Badge>(
+        find.descendant(of: bell, matching: find.byType(Badge)),
+      );
+      expect(
+        t.getCenter(bell).dx,
+        lessThan(t.getCenter(find.byTooltip('Загрузки')).dx),
+      );
+      expect(badge().isLabelVisible, isFalse);
+      count.value = 1;
+      await t.pump();
+      expect(badge().isLabelVisible, isTrue);
+      expect(badge().backgroundColor, green);
+      await t.tap(bell);
+      await t.pumpAndSettle();
+      expect(find.text('«Небо»'), findsOneWidget);
+      expect(find.textContaining('private'), findsNothing);
+      await t.tap(find.text('Прочитать все'));
+      await t.pumpAndSettle();
+      expect(find.text('Прочитать все'), findsNothing);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(badge().isLabelVisible, isFalse);
+      expect(t.takeException(), isNull);
+    },
+  );
+  testWidgets('Tap marks only one recommendation and opens that title', (
+    t,
+  ) async {
+    final items = [event('recommend', 5), event('request', 3)];
+    await t.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        routes: {'/anime/42': (_) => const Scaffold(body: Text('Карточка'))},
+        home: NotificationsPage((method, args) async {
+          if (args['action'] == 'read') {
+            expect(args['seq'], 5);
+            items.first['unread'] = false;
+          }
+          return {'notifications': items};
+        }),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Вам советуют аниме'));
+    await t.pumpAndSettle();
+    expect(find.text('Карточка'), findsOneWidget);
+    expect(items.first['unread'], isFalse);
+    expect(items.last['unread'], isTrue);
+  });
+  testWidgets('Incoming notification opens the request ready for approval', (
+    t,
+  ) async {
+    final item = event('request', 7);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: NotificationsPage((method, args) async {
+          if (args['action'] == 'list')
+            return {
+              'people': [
+                {...item, 'state': 'incoming'},
+              ],
+              'suggestions': [],
+            };
+          if (args['action'] == 'read') item['unread'] = false;
+          return {
+            'notifications': [item],
+          };
+        }),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Новая заявка в друзья'));
+    await t.pumpAndSettle();
+    expect(find.text('Принять'), findsOneWidget);
+    expect(find.text('@mira'), findsOneWidget);
+  });
+  testWidgets('Guest sees sign-in hint instead of server errors', (t) async {
+    await t.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: NotificationsPage(
+          (method, args) async => throw const CoreFailure('private', 401),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('Войдите в аккаунт'), findsOneWidget);
+    expect(find.textContaining('private'), findsNothing);
+  });
+}

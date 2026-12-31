@@ -95,7 +95,15 @@ Future<void> recommendAnime(
 }
 
 class FriendsPage extends StatefulWidget {
-  const FriendsPage(this.core, {super.key, this.invite});
+  const FriendsPage(
+    this.core, {
+    super.key,
+    this.invite,
+    this.initialSection = 0,
+    this.focusRelation,
+  });
+  final int initialSection;
+  final String? focusRelation;
   final CoreCall core;
   final String? invite;
   @override
@@ -106,7 +114,7 @@ class _FriendsState extends State<FriendsPage> {
   List<RecordData> people = [], suggestions = [];
   String? url, error, linkVersion;
   bool busy = false, activeLink = false;
-  int section = 0;
+  late int section = widget.initialSection;
   Timer? timer;
   @override
   void initState() {
@@ -161,6 +169,15 @@ class _FriendsState extends State<FriendsPage> {
       if (!mounted) return;
       people = rows(result['people']);
       suggestions = rows(result['suggestions']);
+      if (widget.focusRelation != null) {
+        final index = people.indexWhere(
+          (row) => row['relation'] == widget.focusRelation,
+        );
+        if (index > 0) {
+          people = [...people];
+          people.insert(0, people.removeAt(index));
+        }
+      }
       activeLink = (result['expires'] ?? 0) > 0;
       if (!activeLink || linkVersion != result['link_version']) url = null;
     } catch (e) {

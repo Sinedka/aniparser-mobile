@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
 import '../../shared/widgets/quick_links.dart';
+import '../account/notifications_page.dart';
 import 'poster_shelf.dart';
 
 class HomePage extends StatelessWidget {
@@ -11,9 +12,14 @@ class HomePage extends StatelessWidget {
   Widget build(BuildContext context) => CustomScrollView(
     key: const PageStorageKey('home'),
     slivers: [
-      const SliverAppBar(
-        title: Text('AniParser', style: TextStyle(fontWeight: FontWeight.w700)),
-        actions: [DownloadShortcut()],
+      SliverAppBar(
+        title: const Text(
+          'AniParser',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        actions: [NotificationBell(core), const DownloadShortcut()],
         primary: false,
         forceMaterialTransparency: true,
       ),
