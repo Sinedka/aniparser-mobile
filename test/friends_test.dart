@@ -138,37 +138,70 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('A link replaced on another device can no longer be shared', (
-    t,
-  ) async {
-    var version = '';
-    await t.pumpWidget(
-      MaterialApp(
-        theme: appTheme,
-        home: FriendsPage((method, args) async {
-          if (args['action'] == 'create') {
-            version = 'first';
-            return {'url': link, 'link_version': version};
-          }
-          return {
-            'people': [],
-            'suggestions': [],
-            'expires': version.isEmpty ? 0 : 100,
-            'link_version': version,
-          };
-        }),
-      ),
-    );
-    await t.pumpAndSettle();
-    await t.tap(find.text('Создать ссылку'));
-    await t.pumpAndSettle();
-    expect(find.text('Поделиться ссылкой'), findsOneWidget);
-    version = 'second';
-    await t.tap(find.byTooltip('Обновить'));
-    await t.pumpAndSettle();
-    expect(find.text('Поделиться ссылкой'), findsNothing);
-    expect(find.text('Заменить ссылку'), findsOneWidget);
-  });
+  testWidgets(
+    'Reusable invite survives reopening, rotates only on confirmation and can be revoked',
+    (t) async {
+      String? current;
+      int creates = 0;
+      Future<dynamic> core(String method, Map<String, dynamic> args) async {
+        switch (args['action']) {
+          case 'create_shared':
+            creates++;
+            current = creates == 1
+                ? link
+                : 'https://aniparser.site/invite/#ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+                      .replaceFirst('ABC', 'XYZ');
+            return {'url': current, 'reusable': true};
+          case 'revoke':
+            current = null;
+            return <String, dynamic>{};
+          default:
+            expect(args['action'], 'list_shared');
+            return {
+              'people': [],
+              'suggestions': [],
+              'expires': 0,
+              if (current != null) ...{'reusable': true, 'url': current},
+            };
+        }
+      }
+
+      Future<void> tap(String label) async {
+        await t.ensureVisible(find.text(label));
+        await t.pumpAndSettle();
+        await t.tap(find.text(label));
+        await t.pumpAndSettle();
+      }
+
+      Future<void> open() async {
+        await t.pumpWidget(
+          MaterialApp(
+            home: FriendsPage(core, key: UniqueKey()),
+            theme: appTheme,
+          ),
+        );
+        await t.pumpAndSettle();
+      }
+
+      await open();
+      await tap('Создать ссылку');
+      expect(current, link);
+      await open();
+      expect(find.text('Поделиться ссылкой'), findsOneWidget);
+      expect(find.text('Скопировать'), findsOneWidget);
+      await tap('Заменить ссылку');
+      await tap('Отмена');
+      expect(creates, 1);
+      await tap('Заменить ссылку');
+      await tap('Заменить');
+      expect(creates, 2);
+      expect(current, isNot(link));
+      await tap('Отозвать ссылку');
+      await tap('Отозвать');
+      expect(find.text('Создать ссылку'), findsOneWidget);
+      expect(find.text('Скопировать'), findsNothing);
+    },
+  );
   testWidgets('Only a confirmed friend can be selected to receive an anime', (
     t,
   ) async {

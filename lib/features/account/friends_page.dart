@@ -22,7 +22,7 @@ String _error(Object e, String action) =>
         action == 'recommend'
             ? 'Вы уже советовали это аниме.'
             : 'Вы уже друзья или заявка отправлена.',
-      410 => 'Ссылка устарела, отозвана или уже использована. Попросите новую.',
+      410 => 'Ссылка больше не действует. Попросите новую.',
       412 => 'Укажите имя и @username в профиле.',
       422 =>
         action == 'recommend'
@@ -112,7 +112,8 @@ class FriendsPage extends StatefulWidget {
 
 class _FriendsState extends State<FriendsPage> {
   List<RecordData> people = [], suggestions = [];
-  String? url, error, linkVersion;
+  String? url, error;
+  bool reusable = false;
   bool busy = false, activeLink = false;
   late int section = widget.initialSection;
   Timer? timer;
@@ -155,17 +156,20 @@ class _FriendsState extends State<FriendsPage> {
       if (action != 'list') {
         final result = await call(action, body);
         if (!mounted) return;
-        if (action == 'create') {
+        if (action == 'create_shared') {
           url = result['url'];
-          linkVersion = result['link_version'];
+          activeLink = reusable = true;
         }
-        if (action == 'revoke') url = null;
+        if (action == 'revoke') {
+          url = null;
+          activeLink = reusable = false;
+        }
         if (action == 'request') section = 1;
         if (success != null)
           ScaffoldMessenger.of(context)
               .showSnackBar(SnackBar(content: Text(success)));
       }
-      final result = await call('list');
+      final result = await call('list_shared');
       if (!mounted) return;
       people = rows(result['people']);
       suggestions = rows(result['suggestions']);
@@ -178,8 +182,12 @@ class _FriendsState extends State<FriendsPage> {
           people.insert(0, people.removeAt(index));
         }
       }
-      activeLink = (result['expires'] ?? 0) > 0;
-      if (!activeLink || linkVersion != result['link_version']) url = null;
+      reusable = result['reusable'] == true;
+      activeLink = reusable || (result['expires'] ?? 0) > 0;
+      final shared = result['url'] as String?;
+      url = reusable && shared != null && inviteCode(shared) != null
+          ? shared
+          : null;
     } catch (e) {
       if (!mounted) return;
       if (e is CoreFailure && e.status == 401) {
@@ -311,7 +319,11 @@ class _FriendsState extends State<FriendsPage> {
           text: 'Предыдущая ссылка сразу перестанет работать.',
         ))
       return;
-    if (mounted) await run('create');
+    if (mounted)
+      await run(
+        'create_shared',
+        success: activeLink ? 'Ссылка заменена' : 'Ссылка создана',
+      );
   }
 
   Future<void> copy() async {
@@ -348,9 +360,13 @@ class _FriendsState extends State<FriendsPage> {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 6),
-          const Text(
-            'Ссылка действует 24 часа для одного человека. После перехода вы сможете подтвердить заявку.',
+          Text(
+            activeLink && !reusable
+                ? 'Старая ссылка одноразовая. Замените её, чтобы приглашать нескольких друзей без ограничения по времени.'
+                : 'Одну ссылку можно отправить нескольким людям. Она действует, пока вы её не замените или не отзовёте. Каждую заявку вы подтверждаете отдельно.',
           ),
+          if (reusable && url == null)
+            const Text('Не удалось восстановить ссылку. Её можно заменить.'),
           const SizedBox(height: 14),
           if (url != null) ...[
             FilledButton.icon(
@@ -362,6 +378,11 @@ class _FriendsState extends State<FriendsPage> {
               onPressed: busy ? null : copy,
               icon: const Icon(Icons.copy_rounded),
               label: const Text('Скопировать'),
+            ),
+            TextButton.icon(
+              onPressed: busy ? null : create,
+              icon: const Icon(Icons.autorenew),
+              label: const Text('Заменить ссылку'),
             ),
           ] else
             FilledButton.icon(
