@@ -1,6 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const labels = {edit:'Изменение профиля',block:'Блокировка',unblock:'Разблокировка',device:'Выход с устройства',revoke:'Завершение всех сеансов'};
+const labels = {delete:'Удаление аккаунта',edit:'Изменение профиля',block:'Блокировка',unblock:'Разблокировка',device:'Выход с устройства',revoke:'Завершение всех сеансов'};
 let accounts = [], current, page = 0, generation = 0, expiry;
 const yes = value => value === '1' || value === 'true';
 const date = value => value && value !== '0' ? new Date(Number(value)*1000).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}) : 'Нет данных';
@@ -23,7 +23,7 @@ function gate(){
 async function request(action,data={}){
   const res=await fetch('/api/owner',{method:'POST',headers:{'Content-Type':'application/json','X-Ani-Panel':'1'},body:JSON.stringify({action,...data}),signal:AbortSignal.timeout(12000)});
   if(res.status===401){gate();throw Error(action==='login'?'Неверный ключ доступа.':'Войдите снова.')}
-  if(!res.ok) throw Error(({400:'Проверьте поля профиля.',409:'Имя пользователя занято.',412:'Профиль изменён. Обновите список.',429:'Слишком много запросов. Повторите позже.'})[res.status]||'Сервис недоступен. Повторите позже.');
+  if(!res.ok) throw Error(({403:'Проверьте ключ владельца.',400:'Проверьте поля профиля.',409:'Имя пользователя занято.',412:'Профиль изменён. Обновите список.',429:'Слишком много запросов. Повторите позже.'})[res.status]||'Сервис недоступен. Повторите позже.');
   return res.json();
 }
 function run(fn){
@@ -35,7 +35,7 @@ function run(fn){
   try{await fn()}catch(err){
     const target=$('detail').open?'detailError':$('gate').hidden?'error':'loginError';
     $(target).textContent=err instanceof TypeError || err.name==='TimeoutError'?'Проверьте соединение и повторите попытку.':err.message;
-  }finally{if(button)button.disabled=false}
+  }finally{if(button)button.disabled=button.id==='destroy'&&!canErase()}
  };
 }
 function render(){
@@ -79,7 +79,7 @@ async function load(){
   $('audit').replaceChildren();
   for(const event of data.events){
     const line=node('div','','event');
-    line.append(node('span',labels[event.action]+' · '+event.email),node('small',date(event.at)));
+    line.append(node('span',labels[event.action]+' · '+(event.email||'Аккаунт удалён')),node('small',date(event.at)));
     $('audit').append(line);
   }
   if(!data.events.length)$('audit').append(node('p','Здесь появятся действия владельца с аккаунтами.'));
@@ -88,6 +88,7 @@ async function load(){
   expiry=setTimeout(run(load),Math.min(3600,data.remaining||3600)*1000+1000);
 }
 async function openUser(user){
+  clearRemoval();
   current=user;
   $('email').textContent=user.email;
   $('created').textContent='Регистрация: '+new Date(user.created).toLocaleDateString('ru-RU')+' · '+(yes(user.verified)?'Почта подтверждена':'Почта не подтверждена');
@@ -131,3 +132,28 @@ $('next').onclick=()=>{page++;render()};
 $('prev').onclick=()=>{page--;render()};
 window.addEventListener('pageshow',e=>{if(e.persisted){gate();run(load)()}});
 load().catch(err=>{if(err.message!=='Войдите снова.')$('loginError').textContent='Не удалось подключиться к сервису.'});
+
+function clearRemoval(){
+  $('removal').open=false;
+  $('erase').reset();
+  $('destroy').disabled=true;
+}
+$('detail').addEventListener('close',clearRemoval);
+$('removal').ontoggle=()=>{if(!$('removal').open)clearRemoval()};
+function canErase(){
+  return current && $('confirmEmail').value.trim().toLowerCase()===current.email.toLowerCase() && $('confirmKey').value.length>0;
+}
+$('erase').oninput=()=>{$('destroy').disabled=!canErase()};
+$('erase').onsubmit=run(async()=>{
+  if(!canErase())return;
+  const {id:target,email}=current;
+  if(!confirm('Навсегда удалить '+email+' и все облачные данные? Отменить это действие нельзя.'))return;
+  const password=$('confirmKey').value;
+  $('confirmKey').value='';
+  $('destroy').disabled=true;
+  try{
+    await request('delete',{target,email,password});
+    if(current?.id===target){$('detail').close();current=null}
+    await load();
+  }finally{$('destroy').disabled=!canErase()}
+});

@@ -50,3 +50,6 @@ h1{font-size:26px}#stats{grid-template-columns:1fr 1fr;gap:8px}
 .user span:nth-child(2),.user span:nth-child(3){font-size:12px}
 .actions button{width:100%}.device button{padding:8px}
 }
+#removal{border-top:1px solid var(--line);margin-top:22px;padding-top:16px}
+#removal summary{cursor:pointer;color:#ff9999;font-weight:700}
+#removal p{font-size:14px}

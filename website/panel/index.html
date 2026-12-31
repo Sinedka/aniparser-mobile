@@ -1,7 +1,7 @@
 <!doctype html><html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Управление · AniParser</title><link rel="icon" href="/shared/logo.svg">
-<link rel="stylesheet" href="/shared/base.css"><link rel="stylesheet" href="/panel.css?v=2"><script defer src="/panel.js"></script>
+<link rel="stylesheet" href="/shared/base.css"><link rel="stylesheet" href="/panel.css?v=3"><script defer src="/panel.js?v=3"></script>
 </head><body>
 <header><a class="brand" href="https://aniparser.site"><img src="/shared/logo.svg" alt="">AniParser</a><button class="sub" id="logout" hidden>Выйти</button></header>
 <main>
@@ -38,6 +38,15 @@
 <button>Сохранить профиль</button></form>
 <h3>Активные устройства</h3><div id="devices"></div>
 <div class="actions"><button id="revoke" class="sub">Завершить все сеансы</button><button id="block"></button></div>
+<details id="removal">
+<summary>Удалить аккаунт</summary>
+<form id="erase" autocomplete="off">
+<p>Профиль и облачная библиотека будут удалены навсегда. Все сеансы завершатся. Локальные копии на устройствах могут сохраниться.</p>
+<label>Введите почту выбранного аккаунта<input id="confirmEmail" type="email" required autocomplete="off"></label>
+<label>Повторите ключ владельца<input id="confirmKey" type="password" required autocomplete="off"></label>
+<button class="danger" id="destroy" disabled>Удалить навсегда</button>
+</form>
+</details>
 <p class="error" id="detailError" role="alert"></p>
 </dialog>
 </body></html>

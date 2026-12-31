@@ -133,6 +133,7 @@ class IpcClient {
       case 'register':
       case 'login':
       case 'logout':
+      case 'deleteAccount':
       case 'syncNow':
       case 'getAccount':
       case 'revokeDevice':

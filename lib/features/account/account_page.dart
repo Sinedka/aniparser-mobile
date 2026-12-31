@@ -7,6 +7,7 @@ import '../../shared/widgets/quick_links.dart';
 import '../../core/core_api.dart';
 import '../../core/failure_message.dart';
 import 'profile_editor.dart';
+import 'delete_account.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage(
@@ -34,6 +35,31 @@ class _AccountState extends State<AccountPage> {
     } catch (_) {
       /* Offline login screen still supports local navigation. */
     }
+  }
+
+  Future<void> removeAccount() async {
+    final result = await Navigator.push<RecordData>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DeleteAccountPage(
+          widget.core,
+          state['email'] ?? '',
+          options['providers'] ?? const [],
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    generation++;
+    setState(() {
+      state = result;
+      form = false;
+      password.clear();
+      email.clear();
+      message = result['cleanup_failed'] == true
+          ? 'Аккаунт удалён с сервера. Не удалось полностью очистить данные устройства.'
+          : 'Аккаунт удалён навсегда.';
+    });
+    widget.onProfile();
   }
 
   Future<void> editProfile() async {
@@ -274,6 +300,13 @@ class _AccountState extends State<AccountPage> {
               OutlinedButton(
                 onPressed: busy ? null : () => action('logout'),
                 child: const Text('Выйти из аккаунта'),
+              ),
+              TextButton(
+                onPressed: busy ? null : removeAccount,
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.red.shade300,
+                ),
+                child: const Text('Удалить аккаунт'),
               ),
             ] else ...[
               for (final provider in ['google', 'github'])
