@@ -21,6 +21,9 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.SystemClock
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import java.security.MessageDigest
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -50,9 +53,16 @@ internal object FriendAlerts {
         val scheduler = context.getSystemService(JobScheduler::class.java)
         if (!signedIn || !enabled(context)) {
             if (scheduler.getPendingJob(ID) != null) scheduler.cancel(ID)
+            scheduler.cancel(732)
             worker.execute {
                 context.getSystemService(NotificationManager::class.java).cancel(ID)
                 lastCount = -1
+                val prefs = context.getSharedPreferences(CHANNEL, 0)
+                if (signedIn && prefs.contains("registration") &&
+                    !context.getSharedPreferences("offline_mode", 0).getBoolean("manual", false)) {
+                    runCatching { request(context, "friends", "push_unregister") }
+                        .onSuccess { prefs.edit().remove("registration").apply() }
+                }
                 if (!signedIn) context.getSharedPreferences(CHANNEL, 0).edit().clear().apply()
             }
         } else if (scheduler.getPendingJob(ID) == null) {
@@ -75,6 +85,7 @@ internal object FriendAlerts {
                     configure(app, false)
                     return@execute
                 }
+                registerPush(app)
                 val count = account.optInt("unread_notifications", -1)
                 val manager = app.getSystemService(NotificationManager::class.java)
                 if (!background && count == 0) {
@@ -141,11 +152,41 @@ internal object FriendAlerts {
         }
     }
 
-    private fun request(app: Context, method: String): JSONObject = LocalSocket().use { socket ->
+    private fun registerPush(app: Context) {
+        if (FirebaseApp.getApps(app).isEmpty()) return
+        runCatching {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener(worker) { token ->
+                runCatching { saveRegistration(app, token) }
+            }
+        }
+    }
+
+    private fun saveRegistration(app: Context, token: String) {
+        if (!enabled(app) || app.getSharedPreferences("offline_mode", 0).getBoolean("manual", false)) return
+        val account = request(app, "getAccount")
+        if (!account.optBoolean("signed_in")) return
+        val devices = account.optJSONArray("devices")
+        val device = devices?.let { list ->
+            (0 until list.length()).map { list.getJSONObject(it) }
+                .firstOrNull { it.optBoolean("current") }?.getString("id")
+        }.orEmpty()
+        val key = MessageDigest.getInstance("SHA-256")
+            .digest((account.getString("email") + "|" + device + "|" + token).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val prefs = app.getSharedPreferences(CHANNEL, 0)
+        if (prefs.getString("registration", null) == key &&
+            System.currentTimeMillis() - prefs.getLong("registered", 0) in 0L..86_400_000L) return
+        request(app, "friends", "push_register", token)
+        prefs.edit().putString("registration", key).putLong("registered", System.currentTimeMillis()).apply()
+    }
+
+    private fun request(app: Context, method: String, action: String = "inbox",
+                        token: String? = null): JSONObject = LocalSocket().use { socket ->
         socket.connect(LocalSocketAddress(CoreService.endpoint(app), LocalSocketAddress.Namespace.FILESYSTEM))
         socket.soTimeout = 30_000
         val body = JSONObject().put("id", 1).put("method", method)
-        if (method == "friends") body.put("action", "inbox")
+        if (method == "friends") body.put("action", action)
+        if (token != null) body.put("push_token", token)
         socket.outputStream.write((body.toString() + "\n").toByteArray())
         val reply = JSONObject(socket.inputStream.bufferedReader().readLine() ?: error("No reply"))
         if (!reply.optBoolean("ok") && reply.optInt("status") in listOf(401, 403)) configure(app, false)
@@ -156,7 +197,7 @@ internal object FriendAlerts {
 
 // Bind only for the duration of a network-constrained job. Starting the download
 // foreground service here would unnecessarily display a second notification.
-class FriendAlertJob : JobService() {
+open class FriendAlertJob : JobService() {
     private val main = Handler(Looper.getMainLooper())
     private var connection: ServiceConnection? = null
 

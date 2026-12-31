@@ -67,3 +67,13 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// Local builds without a Firebase project retain periodic inbox checks.
+if (file("google-services.json").isFile) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
+dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))
+    implementation("com.google.firebase:firebase-messaging")
+}

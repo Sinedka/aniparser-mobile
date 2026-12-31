@@ -1,7 +1,7 @@
 name: aniparser_mobile
 description: Android-клиент AniParser
 publish_to: none
-version: 0.2.1+15
+version: 0.2.1+16
 environment:
   sdk: ^3.14.0
 dependencies:

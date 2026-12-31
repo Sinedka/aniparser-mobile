@@ -10,6 +10,14 @@
         android:label="AniParser"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <service android:name=".FriendMessagingService" android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <service android:name=".FriendPushJob" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".FriendAlertJob" android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".CoreService" android:exported="false" android:process=":core"

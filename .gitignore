@@ -30,3 +30,7 @@ cmake-build-*/
 *.pem
 *.p12
 *.mobileprovision
+
+google-services.json
+*fcm-service-account*.json
+*-firebase-adminsdk-*.json
