@@ -25,6 +25,33 @@ import java.io.File
 import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
+    // Android may restore the launcher activity and deliver a second intent
+    // before Dart has installed its navigation handler.
+    private var firstFrame = false
+    private var pendingInbox = false
+
+    override fun getInitialRoute(): String? =
+        if (intent.dataString == "app://aniparser/notifications") "/notifications"
+        else super.getInitialRoute()
+
+    override fun onNewIntent(intent: Intent) {
+        if (!firstFrame && intent.dataString == "app://aniparser/notifications") {
+            pendingInbox = true
+            super.onNewIntent(Intent(intent).setData(null))
+        } else {
+            super.onNewIntent(intent)
+        }
+    }
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        firstFrame = true
+        if (pendingInbox) {
+            pendingInbox = false
+            flutterEngine?.navigationChannel?.pushRoute("/notifications")
+        }
+    }
+
     private var signedIn = false
     private fun requestNotifications() {
         if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
