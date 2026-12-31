@@ -1,4 +1,5 @@
 import 'package:aniparser_mobile/app/theme.dart';
+import 'package:aniparser_mobile/app/app.dart';
 import 'package:aniparser_mobile/core/core_api.dart';
 import 'package:aniparser_mobile/core/failure_message.dart';
 import 'package:aniparser_mobile/features/account/notifications_page.dart';
@@ -19,6 +20,28 @@ RecordData event(String kind, int seq) => {
 };
 
 void main() {
+  testWidgets('Android tray link opens the inbox without marking it read', (
+    t,
+  ) async {
+    final calls = <String>[];
+    await t.pumpWidget(
+      AniParser(
+        core: (method, args) async {
+          if (method == 'friends') {
+            calls.add(args['action']);
+            return {
+              'notifications': [event('recommend', 17)],
+            };
+          }
+          return <RecordData>[];
+        },
+      ),
+    );
+    await t.binding.handlePushRoute('app://aniparser/notifications');
+    await t.pumpAndSettle();
+    expect(find.text('Вам советуют аниме'), findsOneWidget);
+    expect(calls, ['inbox']);
+  });
   testWidgets(
     'Bell sits left of downloads and reflects incoming and read snapshots',
     (t) async {

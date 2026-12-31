@@ -5,10 +5,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application
         android:label="AniParser"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <service android:name=".FriendAlertJob" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".CoreService" android:exported="false" android:process=":core"
             android:foregroundServiceType="dataSync" android:stopWithTask="false" />
         <activity

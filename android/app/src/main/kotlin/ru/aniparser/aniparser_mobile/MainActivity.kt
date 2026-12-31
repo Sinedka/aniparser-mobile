@@ -25,6 +25,27 @@ import java.io.File
 import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
+    private var signedIn = false
+    private fun requestNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED) return
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (!prefs.getBoolean("askedNotifications", false)) {
+            prefs.edit().putBoolean("askedNotifications", true).apply()
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 71)
+        }
+    }
+
+    private fun updateAlerts() {
+        FriendAlerts.configure(applicationContext, signedIn)
+        if (signedIn) FriendAlerts.refresh(applicationContext)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 71 && signedIn) updateAlerts()
+    }
+
     private var avatarResult: MethodChannel.Result? = null
     private var oauthResult: MethodChannel.Result? = null
     internal fun finishOAuth(uri: android.net.Uri) {
@@ -143,7 +164,21 @@ class MainActivity : FlutterActivity() {
         }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/ipc")
         channel.setMethodCallHandler { call, result ->
-            if (call.method == "shareFriendLink") {
+            if (call.method == "friendAlerts") {
+                signedIn = call.arguments == true
+                if (signedIn) requestNotifications()
+                updateAlerts()
+                result.success(null)
+            } else if (call.method == "friendAlertSettings") {
+                FriendAlerts.enabled(this)
+                val settings = if (getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+                    Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, "friends")
+                else Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                settings.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                runCatching { startActivity(settings) }.fold({ result.success(null) },
+                    { result.error("settings", null, null) })
+            } else if (call.method == "shareFriendLink") {
                 val url = call.arguments as? String
                 if (url == null || !Regex("https://aniparser[.]site/invite/#[A-Z2-7]{26}").matches(url)) {
                     return@setMethodCallHandler result.error("link", null, null)
@@ -194,15 +229,7 @@ class MainActivity : FlutterActivity() {
                     result.error("downloads", "Не удалось запустить загрузку. ${e.message}", null)
                     return@setMethodCallHandler
                 }
-                if (Build.VERSION.SDK_INT >= 33 && call.arguments == true &&
-                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    val prefs = getPreferences(MODE_PRIVATE)
-                    if (!prefs.getBoolean("askedNotifications", false)) {
-                        prefs.edit().putBoolean("askedNotifications", true).apply()
-                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 71)
-                    }
-                }
+                if (call.arguments == true) requestNotifications()
             } else if (call.method == "downloadStorage") {
                 val disk = android.os.StatFs(filesDir.path)
                 result.success(mapOf(
@@ -258,6 +285,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (signedIn && ready) updateAlerts()
         // A browser back gesture can return without a callback.
         val pending = oauthResult ?: return
         Handler(Looper.getMainLooper()).postDelayed({

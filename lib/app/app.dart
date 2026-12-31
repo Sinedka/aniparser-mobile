@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/core_api.dart';
@@ -40,6 +41,17 @@ class _AniParserState extends State<AniParser> {
       unread.value = snapshot['signed_in'] == true
           ? snapshot['unread_notifications'] ?? 0
           : 0;
+      if (snapshot['status'] != 'syncing') {
+        unawaited(
+          const OptionalMethodChannel('aniparser/ipc')
+              .invokeMethod<void>(
+                'friendAlerts',
+                snapshot['signed_in'] == true &&
+                    snapshot['status'] != 'expired',
+              )
+              .catchError((Object _) {}),
+        );
+      }
       final revision = snapshot['library_revision'] as int?;
       if (remoteRevision != revision &&
           (remoteRevision != null || (revision ?? 0) > 0)) {
@@ -111,6 +123,7 @@ class _AniParserState extends State<AniParser> {
             return OfflineGate(child: SchedulePage(core));
           if (uri.path == '/settings/logs') return const LogsPage();
           if (uri.path == '/settings') return const SettingsPage();
+          if (uri.path == '/notifications') return NotificationsPage(core);
           if (uri.path == '/downloads')
             return const OfflineGate(child: DownloadsPage());
           if (uri.path == '/settings/player') return PlayerSettingsPage(core);

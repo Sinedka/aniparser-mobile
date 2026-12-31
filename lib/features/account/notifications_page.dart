@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -192,8 +195,26 @@ class _NotificationsState extends State<NotificationsPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Уведомления'),
+      titleSpacing: 4,
+      title: const FittedBox(fit: BoxFit.scaleDown, child: Text('Уведомления')),
       actions: [
+        if (Platform.isAndroid)
+          IconButton(
+            tooltip: 'Уведомления Android',
+            onPressed: () async {
+              try {
+                await const MethodChannel('aniparser/ipc')
+                    .invokeMethod<void>('friendAlertSettings');
+              } catch (_) {
+                if (mounted)
+                  setState(
+                    () => error =
+                        'Откройте настройки уведомлений AniParser в Android.',
+                  );
+              }
+            },
+            icon: const Icon(Icons.settings_outlined),
+          ),
         IconButton(
           tooltip: 'Обновить',
           onPressed: busy ? null : () => load(),
