@@ -126,6 +126,7 @@ class IpcClient {
     );
     final animeId = {'anime_id': args['id']};
     switch (method) {
+      case 'friends':
       case 'getAuthProviders':
       case 'beginOAuth':
       case 'finishOAuth':

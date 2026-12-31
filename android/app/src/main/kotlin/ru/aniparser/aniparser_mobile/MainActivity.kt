@@ -143,7 +143,22 @@ class MainActivity : FlutterActivity() {
         }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/ipc")
         channel.setMethodCallHandler { call, result ->
-            if (call.method == "pickAvatar") {
+            if (call.method == "shareFriendLink") {
+                val url = call.arguments as? String
+                if (url == null || !Regex("https://aniparser[.]site/invite/#[A-Z2-7]{26}").matches(url)) {
+                    return@setMethodCallHandler result.error("link", null, null)
+                }
+                try {
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, url)
+                    }
+                    startActivity(Intent.createChooser(share, "Пригласить в друзья"))
+                    result.success(null)
+                } catch (_: RuntimeException) {
+                    result.error("share", null, null)
+                }
+            } else if (call.method == "pickAvatar") {
                 if (avatarResult != null) return@setMethodCallHandler result.error("busy", null, null)
                 avatarResult = result
                 try {

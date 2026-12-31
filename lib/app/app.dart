@@ -114,6 +114,9 @@ class _AniParserState extends State<AniParser> {
                     '/account': 3,
                   }[uri.path] ??
                   0,
+              invite: uri.path == '/account'
+                  ? uri.queryParameters['invite']
+                  : null,
               collection: uri.queryParameters['tab'] ?? 'history',
               initialSearchFilters: {
                 if (uri.path == '/search' && genreId != null && genreId > 0)

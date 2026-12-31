@@ -17,6 +17,7 @@ import '../library/collections.dart';
 import '../player/playback_sources.dart';
 import '../player/player_route.dart';
 import 'anime_metadata.dart';
+import '../account/friends_page.dart';
 import 'episode_browser.dart';
 import 'studio_anime_page.dart';
 
@@ -357,6 +358,18 @@ class _DetailsState extends State<AnimeDetailsPage> {
                   )
                 else
                   const Text('Описание пока недоступно'),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () => recommendAnime(
+                    context,
+                    widget.core,
+                    widget.id,
+                    titleOf(anime),
+                  ),
+                  icon: const Icon(Icons.send_outlined),
+                  label: const Text('Посоветовать другу'),
+                ),
+                const SizedBox(height: 12),
               ],
             ),
           ),

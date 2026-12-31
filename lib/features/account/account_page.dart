@@ -8,16 +8,19 @@ import '../../core/core_api.dart';
 import '../../core/failure_message.dart';
 import 'profile_editor.dart';
 import 'delete_account.dart';
+import 'friends_page.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage(
     this.core, {
     super.key,
     required this.active,
+    this.invite,
     required this.onProfile,
   });
   final CoreCall core;
   final bool active;
+  final String? invite;
   final VoidCallback onProfile;
   @override
   State<AccountPage> createState() => _AccountState();
@@ -34,6 +37,23 @@ class _AccountState extends State<AccountPage> {
       if (mounted && data is RecordData) setState(() => options = data);
     } catch (_) {
       /* Offline login screen still supports local navigation. */
+    }
+  }
+
+  late String? pendingInvite = inviteCode(widget.invite ?? '');
+  Future<void> showFriends() async {
+    if (state['profile']?['username'] == null) {
+      await editProfile();
+      if (!mounted || state['profile']?['username'] == null) return;
+    }
+    final code = pendingInvite;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => FriendsPage(widget.core, invite: code)),
+    );
+    if (mounted) {
+      setState(() => pendingInvite = null);
+      await refresh();
     }
   }
 
@@ -505,6 +525,32 @@ class _AccountState extends State<AccountPage> {
           ],
         ),
         const SizedBox(height: 24),
+        if (signed || pendingInvite != null) ...[
+          Card(
+            margin: EdgeInsets.zero,
+            child: ListTile(
+              leading: Icon(
+                Icons.people_outline,
+                color: theme.colorScheme.primary,
+              ),
+              title: Text(
+                pendingInvite != null ? 'Приглашение в друзья' : 'Друзья',
+              ),
+              subtitle: Text(
+                !signed
+                    ? 'Войдите, чтобы посмотреть приглашение.'
+                    : pendingInvite != null
+                    ? 'Посмотреть приглашение'
+                    : (state['friend_requests'] ?? 0) > 0
+                    ? 'Входящие заявки · ${state['friend_requests']}'
+                    : 'Заявки и рекомендации',
+              ),
+              trailing: signed ? const Icon(Icons.chevron_right) : null,
+              onTap: signed && !busy ? showFriends : null,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         panel(context),
         const SizedBox(height: 12),
         const Card(margin: EdgeInsets.zero, child: QuickLinks()),
