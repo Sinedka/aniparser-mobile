@@ -20,6 +20,17 @@ class SettingsPage extends StatelessWidget {
               child: Column(
                 children: [
                   ListTile(
+                    leading: const Icon(Icons.person_outline),
+                    title: const Text('Аккаунт'),
+                    subtitle: const Text(
+                      'Устройства, выход и удаление аккаунта',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () =>
+                        Navigator.pushNamed(context, '/settings/account'),
+                  ),
+                  const Divider(height: 1, indent: 56),
+                  ListTile(
                     leading: const Icon(Icons.play_circle_outline),
                     title: const Text('Настройки плеера'),
                     subtitle: const Text('Скорость, перемотка и автопереход'),

@@ -1,5 +1,7 @@
 package ru.aniparser.aniparser_mobile
 
+import ru.aniparser.core.Policy
+
 import android.app.PictureInPictureParams
 import android.app.PictureInPictureUiState
 import android.content.ComponentName
@@ -28,15 +30,20 @@ class MainActivity : FlutterActivity() {
     // Android may restore the launcher activity and deliver a second intent
     // before Dart has installed its navigation handler.
     private var firstFrame = false
-    private var pendingInbox = false
+    private var pendingRoute: String? = null
+
+    private fun alertRoute(intent: Intent): String? {
+        val uri = intent.data ?: return null
+        if (uri.scheme != "app" || uri.host != "aniparser") return null
+        return uri.path?.takeIf { it == "/notifications" || it.matches(Regex("/anime/[0-9]+")) }
+    }
 
     override fun getInitialRoute(): String? =
-        if (intent.dataString == "app://aniparser/notifications") "/notifications"
-        else super.getInitialRoute()
+        alertRoute(intent) ?: super.getInitialRoute()
 
     override fun onNewIntent(intent: Intent) {
-        if (!firstFrame && intent.dataString == "app://aniparser/notifications") {
-            pendingInbox = true
+        if (!firstFrame && alertRoute(intent) != null) {
+            pendingRoute = alertRoute(intent)
             super.onNewIntent(Intent(intent).setData(null))
         } else {
             super.onNewIntent(intent)
@@ -46,9 +53,9 @@ class MainActivity : FlutterActivity() {
     override fun onFlutterUiDisplayed() {
         super.onFlutterUiDisplayed()
         firstFrame = true
-        if (pendingInbox) {
-            pendingInbox = false
-            flutterEngine?.navigationChannel?.pushRoute("/notifications")
+        pendingRoute?.let { route ->
+            pendingRoute = null
+            flutterEngine?.navigationChannel?.pushRoute(route)
         }
     }
 
@@ -88,6 +95,7 @@ class MainActivity : FlutterActivity() {
     private var bound = false
     private var ready = false
     private lateinit var channel: MethodChannel
+    private lateinit var frames: MethodChannel
     private var offlineMode: OfflineMode? = null
     private var videoExport: VideoExport? = null
     private var pipChannel: MethodChannel? = null
@@ -107,7 +115,8 @@ class MainActivity : FlutterActivity() {
                     if (message.what == CoreService.READY) {
                         startupFailureLogs = null
                         ready = true
-                        waiting.forEach { it.success(CoreService.endpoint(this@MainActivity)) }
+                        EpisodeAlerts.configure(applicationContext)
+                        waiting.forEach { it.success("embedded") }
                         waiting.clear()
                     } else {
                         startupFailureLogs = message.data.getString(CoreService.LOGS)
@@ -189,6 +198,15 @@ class MainActivity : FlutterActivity() {
                 result.success(null)
             }
         }
+        frames = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/core")
+        frames.setMethodCallHandler { call, result ->
+            if (call.method != "send") return@setMethodCallHandler result.notImplemented()
+            try {
+                CoreService.session().sendFrame(frames, call.arguments as String, result)
+            } catch (_: Exception) {
+                result.error("ipc", "Сервис ядра недоступен", null)
+            }
+        }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/ipc")
         channel.setMethodCallHandler { call, result ->
             if (call.method == "friendAlerts") {
@@ -196,11 +214,28 @@ class MainActivity : FlutterActivity() {
                 if (signedIn) requestNotifications()
                 updateAlerts()
                 result.success(null)
-            } else if (call.method == "friendAlertSettings") {
-                FriendAlerts.enabled(this)
+            } else if (call.method == "episodeAlerts" || call.method == "saveEpisodeAlert") {
+                val data = if (call.method == "saveEpisodeAlert")
+                    org.json.JSONObject(call.arguments as String) else null
+                EpisodeAlerts.configure(applicationContext, data) { response ->
+                    runOnUiThread {
+                        if (response.isFailure) result.error("episodes", "Ошибка подписок", null)
+                        else if (data == null) result.success(response.getOrThrow())
+                        else if (data.getBoolean("enabled") && !EpisodeAlerts.enabled(this)) {
+                            val ask = !getPreferences(MODE_PRIVATE).getBoolean("askedNotifications", false) &&
+                                Build.VERSION.SDK_INT >= 33 &&
+                                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            if (ask) requestNotifications()
+                            result.success(ask)
+                        } else result.success(true)
+                    }
+                }
+            } else if (call.method == "friendAlertSettings" || call.method == "episodeAlertSettings") {
+                val episodes = call.method == "episodeAlertSettings"
+                if (episodes) EpisodeAlerts.enabled(this) else FriendAlerts.enabled(this)
                 val settings = if (getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
                     Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                        .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, "friends")
+                        .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, if (episodes) EpisodeAlerts.CHANNEL else "friends")
                 else Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 settings.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
                 runCatching { startActivity(settings) }.fold({ result.success(null) },
@@ -268,7 +303,7 @@ class MainActivity : FlutterActivity() {
             } else if (call.method != "endpoint") {
                 result.notImplemented()
             } else if (ready) {
-                result.success(CoreService.endpoint(this))
+                result.success("embedded")
             } else {
                 waiting.add(result)
                 if (!bound) {
@@ -334,14 +369,16 @@ class MainActivity : FlutterActivity() {
                     val source = android.graphics.ImageDecoder.createSource(contentResolver, uri)
                     val bitmap = android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                         decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
-                        decoder.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / 768))
+                        decoder.setTargetSampleSize(Policy.avatar(info.size.width, info.size.height).getInt("sample"))
                     }
-                    val side = minOf(bitmap.width, bitmap.height)
-                    val crop = android.graphics.Bitmap.createBitmap(bitmap, (bitmap.width-side)/2,
-                        (bitmap.height-side)/2, side, side)
-                    val square = android.graphics.Bitmap.createScaledBitmap(crop, 256, 256, true)
+                    val plan = Policy.avatar(bitmap.width, bitmap.height)
+                    val side = plan.getInt("side")
+                    val size = plan.getInt("size")
+                    val crop = android.graphics.Bitmap.createBitmap(bitmap, plan.getInt("x"),
+                        plan.getInt("y"), side, side)
+                    val square = android.graphics.Bitmap.createScaledBitmap(crop, size, size, true)
                     val out = java.io.ByteArrayOutputStream()
-                    check(square.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, out))
+                    check(square.compress(android.graphics.Bitmap.CompressFormat.JPEG, plan.getInt("jpeg"), out))
                     val encoded = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
                     runOnUiThread { result.success(encoded) }
                 } catch (_: Exception) {
@@ -388,6 +425,8 @@ class MainActivity : FlutterActivity() {
         playerSettingsChannel = null
         pipChannel?.setMethodCallHandler(null)
         pipChannel = null
+        frames.setMethodCallHandler(null)
+        runCatching { CoreService.session().detach(frames) }
         channel.setMethodCallHandler(null)
         disconnect()
         super.cleanUpFlutterEngine(flutterEngine)

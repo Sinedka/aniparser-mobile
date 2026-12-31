@@ -12,8 +12,7 @@ jobject owner=nullptr;
 struct Service {
   Core core;
   Server server{core};
-  IpcServer ipc;
-  explicit Service(std::string path) : ipc(server, std::move(path)) {}
+  IpcServer ipc{server, {}};
 };
 // JNI lifecycle calls are serialized by the service lifecycle executor.
 std::unique_ptr<Service> service;
@@ -21,25 +20,22 @@ std::unique_ptr<Service> service;
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_ru_aniparser_aniparser_1mobile_CoreService_startServer(
-    JNIEnv *env, jobject self, jstring endpoint) {
-  if (service) return JNI_TRUE;
+    JNIEnv *env, jobject self, jint socket) {
+  if (service) return JNI_FALSE;
   if(env->GetJavaVM(&vm)!=JNI_OK)return JNI_FALSE;
   if(owner)env->DeleteGlobalRef(owner);
   owner=env->NewGlobalRef(self);
   if(!owner)return JNI_FALSE;
-  const char *path = env->GetStringUTFChars(endpoint, nullptr);
-  if (!path) return JNI_FALSE;
   try {
-    auto next = std::make_unique<Service>(path);
-    env->ReleaseStringUTFChars(endpoint, path);
-    path = nullptr;
-    if (!next->ipc.start()) return JNI_FALSE;
-    service = std::move(next);
-    return JNI_TRUE;
-  } catch (...) {
-    if (path) env->ReleaseStringUTFChars(endpoint, path);
-    return JNI_FALSE;
-  }
+    auto next = std::make_unique<Service>();
+    if (next->ipc.startConnected(socket)) {
+      service = std::move(next);
+      return JNI_TRUE;
+    }
+  } catch (...) {}
+  env->DeleteGlobalRef(owner);
+  owner = nullptr;
+  return JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL

@@ -1,10 +1,12 @@
 name: aniparser_mobile
 description: Android-клиент AniParser
 publish_to: none
-version: 0.2.1+17
+version: 0.2.1+22
 environment:
   sdk: ^3.14.0
 dependencies:
+  aniparser_core:
+    path: third_party/aniparser_core/bindings/dart
   flutter:
     sdk: flutter
   material_ui: ^1.1.0

@@ -7,11 +7,13 @@ import '../core/core_api.dart';
 import '../core/ipc_core.dart';
 import '../diagnostics/journal.dart';
 import '../features/account/notifications_page.dart';
+import '../features/account/presence.dart';
 import '../features/anime/anime_details_page.dart';
 import '../features/downloads/download_queue.dart';
 import '../features/downloads/downloads_page.dart';
 import '../features/library/collections.dart';
 import '../features/schedule/schedule_page.dart';
+import '../features/settings/account_settings_page.dart';
 import '../features/settings/logs_page.dart';
 import '../features/settings/player_settings_page.dart';
 import '../features/settings/settings_page.dart';
@@ -30,6 +32,7 @@ class AniParser extends StatefulWidget {
 
 class _AniParserState extends State<AniParser> {
   StreamSubscription<RecordData>? syncEvents;
+  final sessionRevision = ValueNotifier<int>(0);
   final unread = ValueNotifier<int>(0);
   int? remoteRevision;
   void subscribe() {
@@ -38,6 +41,11 @@ class _AniParserState extends State<AniParser> {
     unread.value = 0;
     if (widget.core != callCore) return;
     syncEvents = watchAccount().listen((snapshot) {
+      presence.account(
+        snapshot['signed_in'] == true && snapshot['status'] != 'expired'
+            ? snapshot['email'] as String?
+            : null,
+      );
       unread.value = snapshot['signed_in'] == true
           ? snapshot['unread_notifications'] ?? 0
           : 0;
@@ -56,6 +64,11 @@ class _AniParserState extends State<AniParser> {
       if (remoteRevision != revision &&
           (remoteRevision != null || (revision ?? 0) > 0)) {
         libraryRevision.value++;
+        unawaited(
+          const OptionalMethodChannel('aniparser/ipc')
+              .invokeMethod<dynamic>('episodeAlerts')
+              .catchError((Object _) => null),
+        );
       }
       remoteRevision = revision;
     });
@@ -69,12 +82,15 @@ class _AniParserState extends State<AniParser> {
 
   final _navigationJournal = _NavigationJournal();
   final offline = OfflineMode();
+  late PresenceReporter presence = PresenceReporter(widget.core, offline);
   late DownloadQueue downloads = DownloadQueue(widget.core);
 
   @override
   void didUpdateWidget(AniParser oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.core != widget.core) {
+      presence.dispose();
+      presence = PresenceReporter(widget.core, offline);
       subscribe();
       downloads.dispose();
       downloads = DownloadQueue(widget.core);
@@ -84,7 +100,9 @@ class _AniParserState extends State<AniParser> {
   @override
   void dispose() {
     syncEvents?.cancel();
+    sessionRevision.dispose();
     unread.dispose();
+    presence.dispose();
     offline.dispose();
     downloads.dispose();
     super.dispose();
@@ -100,7 +118,10 @@ class _AniParserState extends State<AniParser> {
       notifier: unread,
       child: OfflineScope(
         offline,
-        child: DownloadScope(downloads, child: child!),
+        child: Presence(
+          presence,
+          child: DownloadScope(downloads, child: child!),
+        ),
       ),
     ),
     navigatorObservers: [_navigationJournal],
@@ -121,6 +142,15 @@ class _AniParserState extends State<AniParser> {
         builder: (_) {
           if (uri.path == '/schedule')
             return OfflineGate(child: SchedulePage(core));
+          if (uri.path == '/settings/account') {
+            return AccountSettingsPage(
+              core,
+              onSignedOut: () {
+                unread.value = 0;
+                sessionRevision.value++;
+              },
+            );
+          }
           if (uri.path == '/settings/logs') return const LogsPage();
           if (uri.path == '/settings') return const SettingsPage();
           if (uri.path == '/notifications') return NotificationsPage(core);
@@ -130,23 +160,27 @@ class _AniParserState extends State<AniParser> {
           if (animeId != null)
             return OfflineGate(child: AnimeDetailsPage(core, animeId));
           return OfflineGate(
-            child: AppShell(
-              core,
-              initialTab:
-                  const {
-                    '/search': 1,
-                    '/library': 2,
-                    '/account': 3,
-                  }[uri.path] ??
-                  0,
-              invite: uri.path == '/account'
-                  ? uri.queryParameters['invite']
-                  : null,
-              collection: uri.queryParameters['tab'] ?? 'history',
-              initialSearchFilters: {
-                if (uri.path == '/search' && genreId != null && genreId > 0)
-                  'genres': [genreId.toString()],
-              },
+            child: ValueListenableBuilder<int>(
+              valueListenable: sessionRevision,
+              builder: (_, revision, _) => AppShell(
+                core,
+                sessionRevision: revision,
+                initialTab:
+                    const {
+                      '/search': 1,
+                      '/library': 2,
+                      '/account': 3,
+                    }[uri.path] ??
+                    0,
+                invite: uri.path == '/account'
+                    ? uri.queryParameters['invite']
+                    : null,
+                collection: uri.queryParameters['tab'] ?? 'history',
+                initialSearchFilters: {
+                  if (uri.path == '/search' && genreId != null && genreId > 0)
+                    'genres': [genreId.toString()],
+                },
+              ),
             ),
           );
         },

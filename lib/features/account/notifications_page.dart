@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/core_api.dart';
 import '../../core/failure_message.dart';
 import 'friends_page.dart';
+import '../anime/episode_alerts.dart';
 
 class NotificationScope extends InheritedNotifier<ValueNotifier<int>> {
   const NotificationScope({
@@ -58,6 +59,7 @@ class NotificationsPage extends StatefulWidget {
 
 class _NotificationsState extends State<NotificationsPage> {
   List<RecordData> items = [];
+  List<RecordData> subscriptions = [];
   bool busy = false;
   String? error;
   Timer? timer;
@@ -85,6 +87,8 @@ class _NotificationsState extends State<NotificationsPage> {
       error = null;
     });
     try {
+      if (Platform.isAndroid) subscriptions = await episodeAlerts();
+      if (!mounted) return;
       final result = await widget.core('friends', {
         'action': action,
         if (seq != null) 'seq': seq,
@@ -230,7 +234,41 @@ class _NotificationsState extends State<NotificationsPage> {
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
           children: [
             if (busy) const LinearProgressIndicator(),
-            if (error != null || items.isEmpty && !busy)
+            if (subscriptions.isNotEmpty) ...[
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Новые серии'),
+                trailing: IconButton(
+                  tooltip: 'Настройки новых серий',
+                  icon: const Icon(Icons.settings_outlined),
+                  onPressed: () =>
+                      const MethodChannel('aniparser/ipc')
+                          .invokeMethod<void>('episodeAlertSettings'),
+                ),
+              ),
+              for (final sub in subscriptions)
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.notifications_active_outlined),
+                    title: Text(sub['title']),
+                    subtitle: Text(
+                      sub['latest'] ??
+                          (sub['dub'] == null
+                              ? 'Любая озвучка'
+                              : '${sub["dub"]} · ${sub["player"]}'),
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      await Navigator.pushNamed(context, '/anime/${sub["id"]}');
+                      if (mounted) await load();
+                    },
+                  ),
+                ),
+              const Divider(),
+              const Text('Друзья'),
+            ],
+            if (error != null ||
+                items.isEmpty && !busy && subscriptions.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(
                   vertical: 48,

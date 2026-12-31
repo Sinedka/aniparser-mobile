@@ -17,6 +17,7 @@ android {
 
     sourceSets.getByName("main").jniLibs.srcDir("../../out/android-ffmpeg/jniLibs")
     sourceSets.getByName("main").jniLibs.srcDir("../../out/android-ytdlp/jniLibs")
+    sourceSets.getByName("main").java.srcDir("../../third_party/aniparser_core/bindings/jvm")
     sourceSets.getByName("main").assets.srcDir("../../out/android-ytdlp/assets")
     // The core launches its media tools from nativeLibraryDir.
     packaging.jniLibs.useLegacyPackaging = true

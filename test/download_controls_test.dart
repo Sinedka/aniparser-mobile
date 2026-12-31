@@ -65,6 +65,58 @@ void main() {
   );
 
   test(
+    'Legacy watched flags survive a failed IPC write and migrate on restart',
+    () async {
+      final path = (await File('${root.path}/episode.mp4').create()).path;
+      await File('${root.path}/offline-anime-47.json').create();
+      final entry = {
+        ...anime,
+        'path': path,
+        'player': 'Kodik',
+        'dubber': 'Студия',
+        'episode': '1',
+      };
+      await index.writeAsString(
+        jsonEncode([
+          {...entry, 'watched': true},
+        ]),
+      );
+      final updates = <bool>[];
+      var stored = false;
+      Future<dynamic> core(String method, Map<String, dynamic> args) async {
+        if (method == 'listDownloads')
+          return [
+            {...entry, 'watched': stored},
+          ];
+        expect(method, 'setDownloadWatched');
+        expect(args['paths'], [path]);
+        updates.add(args['watched']);
+        if (updates.length == 1)
+          throw const SocketException('service restarting');
+        stored = args['watched'];
+        return {'ok': true};
+      }
+
+      final first = DownloadQueue(core, background: true);
+      await first.ready;
+      expect(first.playable.single['watched'], true);
+      first.dispose();
+      final second = DownloadQueue(core, background: true);
+      await second.ready;
+      expect(stored, true);
+      await second.setWatched(second.playable, false);
+      expect(stored, false);
+      expect(updates, [true, true, false]);
+      second.dispose();
+      await index.delete();
+      final restored = DownloadQueue(core, background: true);
+      await restored.ready;
+      expect(restored.playable.single['watched'], false);
+      restored.dispose();
+    },
+  );
+
+  test(
     'aggregate ETA uses all remaining sizes even without per-stream ETA',
     () {
       final running = EpisodeProgress.fromCore({

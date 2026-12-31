@@ -7,7 +7,7 @@ import '../../shared/widgets/quick_links.dart';
 import '../../core/core_api.dart';
 import '../../core/failure_message.dart';
 import 'profile_editor.dart';
-import 'delete_account.dart';
+import 'account_date.dart';
 import 'friends_page.dart';
 
 class AccountPage extends StatefulWidget {
@@ -55,31 +55,6 @@ class _AccountState extends State<AccountPage> {
       setState(() => pendingInvite = null);
       await refresh();
     }
-  }
-
-  Future<void> removeAccount() async {
-    final result = await Navigator.push<RecordData>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => DeleteAccountPage(
-          widget.core,
-          state['email'] ?? '',
-          options['providers'] ?? const [],
-        ),
-      ),
-    );
-    if (!mounted || result == null) return;
-    generation++;
-    setState(() {
-      state = result;
-      form = false;
-      password.clear();
-      email.clear();
-      message = result['cleanup_failed'] == true
-          ? 'Аккаунт удалён с сервера. Не удалось полностью очистить данные устройства.'
-          : 'Аккаунт удалён навсегда.';
-    });
-    widget.onProfile();
   }
 
   Future<void> editProfile() async {
@@ -195,7 +170,7 @@ class _AccountState extends State<AccountPage> {
       final result = await widget.core(method, args);
       if (!mounted) return;
       state = result as RecordData;
-      if (['login', 'register', 'finishOAuth', 'logout'].contains(method)) {
+      if (['login', 'register', 'finishOAuth'].contains(method)) {
         visible = false;
         password.clear();
         email.clear();
@@ -227,13 +202,6 @@ class _AccountState extends State<AccountPage> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
-  }
-
-  String date(BuildContext context, int? t) {
-    if (t == null || t == 0) return 'Ещё не выполнялась';
-    final d = DateTime.fromMillisecondsSinceEpoch(t * 1000);
-    String two(int value) => value.toString().padLeft(2, '0');
-    return '${two(d.day)}.${two(d.month)}.${d.year} · ${two(d.hour)}:${two(d.minute)}';
   }
 
   Widget panel(BuildContext context) {
@@ -271,7 +239,7 @@ class _AccountState extends State<AccountPage> {
                 ),
                 title: Text(status),
                 subtitle: Text(
-                  'Последняя синхронизация\n${date(context, state['last_sync'])}',
+                  'Последняя синхронизация\n${accountDate(state['last_sync'], fallback: 'Ещё не выполнялась')}',
                 ),
               ),
               FilledButton.icon(
@@ -289,45 +257,6 @@ class _AccountState extends State<AccountPage> {
                   onPressed: busy ? null : () => action('requestVerification'),
                   child: const Text('Подтвердить почту'),
                 ),
-              const Divider(height: 32),
-              Text(
-                'Устройства',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              for (final d in state['devices'] ?? [])
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    d['name'] == 'Android' ? Icons.smartphone : Icons.computer,
-                  ),
-                  title: Text(
-                    d['current'] == true
-                        ? '${d['name']} · Это устройство'
-                        : d['name'],
-                  ),
-                  subtitle: Text(date(context, d['seen'])),
-                  trailing: d['current'] == true
-                      ? null
-                      : IconButton(
-                          tooltip: 'Завершить сеанс',
-                          icon: const Icon(Icons.logout),
-                          onPressed: busy
-                              ? null
-                              : () =>
-                                    action('revokeDevice', {'device': d['id']}),
-                        ),
-                ),
-              OutlinedButton(
-                onPressed: busy ? null : () => action('logout'),
-                child: const Text('Выйти из аккаунта'),
-              ),
-              TextButton(
-                onPressed: busy ? null : removeAccount,
-                style: TextButton.styleFrom(
-                  foregroundColor: Colors.red.shade300,
-                ),
-                child: const Text('Удалить аккаунт'),
-              ),
             ] else ...[
               for (final provider in ['google', 'github'])
                 if ((options['providers'] as List?)?.contains(provider) == true)
@@ -522,6 +451,11 @@ class _AccountState extends State<AccountPage> {
                 onPressed: busy ? null : editProfile,
                 icon: const Icon(Icons.edit_outlined),
               ),
+            IconButton(
+              tooltip: 'Настройки',
+              onPressed: () => Navigator.pushNamed(context, '/settings'),
+              icon: const Icon(Icons.settings_outlined),
+            ),
           ],
         ),
         const SizedBox(height: 24),

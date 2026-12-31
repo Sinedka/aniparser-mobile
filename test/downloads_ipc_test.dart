@@ -928,29 +928,32 @@ void main() {
         await directory.delete(recursive: true);
       });
       server.listen((socket) async {
-        final line = await socket
-            .cast<List<int>>()
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .first;
-        final request = jsonDecode(line);
-        requests.add(request);
-        final result = request['method'] == 'downloadVideos'
-            ? {'job_id': 9}
-            : {
-                'job_id': 9,
-                'state': 'failed',
-                'remaining': 0,
-                'error': 'Video unavailable',
-                'files': [null, movie.path],
-              };
-        socket.writeln(
-          jsonEncode({'id': request['id'], 'ok': true, ...result}),
-        );
+        await for (final line
+            in socket
+                .cast<List<int>>()
+                .transform(utf8.decoder)
+                .transform(const LineSplitter())) {
+          final request = jsonDecode(line);
+          requests.add(request);
+          final result = request['method'] == 'downloadVideos'
+              ? {'job_id': 9}
+              : {
+                  'job_id': 9,
+                  'state': 'failed',
+                  'remaining': 0,
+                  'error': 'Video unavailable',
+                  'files': [null, movie.path],
+                };
+          socket.writeln(
+            jsonEncode({'id': request['id'], 'ok': true, ...result}),
+          );
+        }
         await socket.close();
       });
 
-      final queue = DownloadQueue(IpcClient(endpoint).call);
+      final client = IpcClient(endpoint);
+      addTearDown(client.disconnected);
+      final queue = DownloadQueue(client.call);
       addTearDown(queue.dispose);
       final failed = Completer<void>();
       queue.addListener(() {
@@ -976,7 +979,7 @@ void main() {
           'dubber': 'Озвучка',
           'episodes': ['1', '2'],
         },
-        {'id': 1, 'method': 'getDownloadStatus', 'job_id': 9},
+        {'id': 2, 'method': 'getDownloadStatus', 'job_id': 9},
       ]);
 
       final reopened = DownloadQueue(

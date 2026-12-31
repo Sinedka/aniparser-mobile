@@ -36,7 +36,8 @@ class CoreService : Service() {
         const val CLEAR_LOGS = 3
         const val LOGS = "logs"
 
-        fun endpoint(context: Context) = File(context.filesDir, "core.sock").absolutePath
+        @Volatile private var current: CoreSession? = null
+        internal fun session() = checkNotNull(current) { "Core service is unavailable" }
     }
 
     // Null reads, an empty array forgets, otherwise encrypt before committing.
@@ -71,7 +72,7 @@ class CoreService : Service() {
         return byteArrayOf()
     }
 
-    private external fun startServer(endpoint: String): Boolean
+    private external fun startServer(socket: Int): Boolean
     private external fun stopServer()
     private external fun captureCoreLogs()
     private external fun readCoreLogs(clear: Boolean): ByteArray?
@@ -128,7 +129,17 @@ class CoreService : Service() {
                 libraryLoaded = true
                 prepareEnvironment()
                 record("Хранилище сертификатов готово · ${elapsed()} мс")
-                running = startServer(endpoint(this))
+                val pair = android.os.ParcelFileDescriptor.createSocketPair()
+                try {
+                    pair[0].use { check(startServer(it.fd)) { "Core startup failed" } }
+                    running = true
+                    current = CoreSession(pair[1])
+                } catch (error: Throwable) {
+                    pair[1].close()
+                    if (running) stopServer()
+                    running = false
+                    throw error
+                }
                 if (running) {
                     record("IPC готов · ${elapsed()} мс")
                 } else {
@@ -247,6 +258,9 @@ class CoreService : Service() {
             downloads.close()
             if (running) {
                 record("Остановка сервиса ядра")
+                val session = current
+                current = null
+                session?.close()
                 stopServer()
                 running = false
             }

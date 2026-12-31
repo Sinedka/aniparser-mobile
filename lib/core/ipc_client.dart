@@ -7,18 +7,166 @@ import 'core_api.dart';
 import 'failure_message.dart';
 
 class IpcClient {
-  const IpcClient(this.endpoint);
-  final String endpoint;
-  static int _requestId = 0;
+  IpcClient(this.endpoint) : _writeFrame = null, _requestId = 0;
+  IpcClient.embedded(this._writeFrame)
+    : endpoint = '',
+      _requestId = DateTime.now().microsecondsSinceEpoch;
 
-  // Upstream replaces a client's previous subscription to the same collection.
-  // A socket per request lets two shelves/pages subscribe independently.
+  final String endpoint;
+  final Future<void> Function(String)? _writeFrame;
+  int _requestId;
+  Socket? _socket;
+  Future<Socket>? _connecting;
+  final _pending = <int, StreamController<RecordData>>{};
+  final _collections = <String, Future<void>>{};
+  static const _pages = {
+    'subscribeHistory',
+    'subscribeFavorites',
+    'subscribePlanned',
+    'subscribeWatched',
+    'subscribeCompleted',
+    'subscribeDropped',
+  };
+
+  void receive(String line) {
+    final reply = jsonDecode(line);
+    if (reply is! RecordData || reply['id'] is! int || reply['ok'] is! bool) {
+      throw const FormatException('Invalid IPC response');
+    }
+    _pending[reply['id']]?.add(reply);
+  }
+
+  void disconnected([Object? cause]) {
+    final old = _socket;
+    _socket = null;
+    old?.destroy();
+    final pending = _pending.values.toList();
+    _pending.clear();
+    for (final stream in pending) {
+      stream.addError(
+        cause ?? const SocketException('Ядро закрыло IPC-соединение'),
+      );
+      unawaited(stream.close());
+    }
+  }
+
+  Future<Socket> _connect() async {
+    try {
+      final socket = await Socket.connect(
+        InternetAddress(endpoint, type: InternetAddressType.unix),
+        0,
+        timeout: const Duration(seconds: 5),
+      );
+      _socket = socket;
+      void fail([Object? error]) {
+        if (identical(_socket, socket)) disconnected(error);
+      }
+
+      socket
+          .cast<List<int>>()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(
+            (line) {
+              if (!identical(_socket, socket)) return;
+              try {
+                receive(line);
+              } catch (e) {
+                fail(e);
+              }
+            },
+            onDone: fail,
+            onError: fail,
+            cancelOnError: true,
+          );
+      return socket;
+    } finally {
+      _connecting = null;
+    }
+  }
+
+  Future<void> _send(RecordData frame) async {
+    final line = jsonEncode(frame);
+    final write = _writeFrame;
+    if (write != null) return write(line);
+    final socket = _socket ?? await (_connecting ??= _connect());
+    socket.writeln(line);
+  }
+
+  Stream<RecordData> _frames(String method, RecordData args) {
+    final id = ++_requestId;
+    late StreamController<RecordData> stream;
+    var terminal = false;
+    stream = StreamController<RecordData>(
+      onListen: () {
+        _pending[id] = stream;
+        _send({...args, 'id': id, 'method': method}).catchError((Object error) {
+          if (_pending.remove(id) != null) {
+            stream.addError(error);
+            unawaited(stream.close());
+          }
+        });
+      },
+      onCancel: () async {
+        if (_pending.remove(id) == null || !method.startsWith('subscribe'))
+          return;
+        if (terminal &&
+            !_pages.contains(method) &&
+            method != 'subscribeSync' &&
+            method != 'subscribeAppSettings')
+          return;
+        try {
+          await _send({
+            'id': ++_requestId,
+            'method': 'un${method}',
+            'target_id': id,
+          });
+        } catch (_) {
+          // A disconnected session releases its subscriptions in Core.
+        }
+      },
+    );
+    return stream.stream.map((reply) {
+      terminal = reply['refreshing'] != true;
+      return reply;
+    });
+  }
+
+  Stream<RecordData> watchAccount() =>
+      _frames('subscribeSync', {}).map((reply) {
+        if (reply['ok'] != true || reply['account'] is! RecordData) {
+          throw const FormatException('Invalid account event');
+        }
+        return reply['account'] as RecordData;
+      });
+
+  // One collection subscription per kind. Other operations, including sync
+  // events and concurrent searches, can interleave on this same connection.
   Future<RecordData> request(
     String method, [
     RecordData args = const {},
     Future<void> Function(RecordData)? onCached,
   ]) async {
-    final tag = 'IPC #${++_requestId} · $method';
+    if (!_pages.contains(method)) return _request(method, args, onCached);
+    final previous = _collections[method];
+    final done = Completer<void>();
+    _collections[method] = done.future;
+    try {
+      if (previous != null) await previous;
+      return await _request(method, args, onCached);
+    } finally {
+      done.complete();
+      if (identical(_collections[method], done.future))
+        _collections.remove(method);
+    }
+  }
+
+  Future<RecordData> _request(
+    String method,
+    RecordData args,
+    Future<void> Function(RecordData)? onCached,
+  ) async {
+    final tag = 'IPC #${_requestId + 1} · $method';
     final timer = Stopwatch()..start();
     void log(String result, {LogLevel level = LogLevel.info}) {
       appJournal.add(
@@ -28,28 +176,10 @@ class IpcClient {
     }
 
     appJournal.add('$tag · запрос');
-    Socket? socket;
     RecordData? cached;
     try {
-      socket = await Socket.connect(
-        InternetAddress(endpoint, type: InternetAddressType.unix),
-        0,
-        timeout: const Duration(seconds: 5),
-      );
-      socket.writeln(jsonEncode({'id': 1, 'method': method, ...args}));
-      await socket.flush().timeout(const Duration(seconds: 5));
-      final lines = socket
-          .cast<List<int>>()
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .timeout(const Duration(seconds: 60));
-      await for (final line in lines) {
-        final reply = jsonDecode(line);
-        if (reply is! RecordData || reply['ok'] is! bool) {
-          throw const FormatException('Invalid IPC response');
-        }
-        if (reply['id'] != 1)
-          throw const FormatException('Unexpected IPC reply ID');
+      final frames = _frames(method, args).timeout(const Duration(seconds: 60));
+      await for (final reply in frames) {
         if (reply['ok'] != true) {
           final status = reply['status'];
           final result = status is int ? 'Отказ ядра ($status)' : 'Отказ ядра';
@@ -102,9 +232,6 @@ class IpcClient {
       log('Неверный формат ответа', level: LogLevel.error);
       if (cached != null) return cached;
       rethrow;
-    } finally {
-      // Upstream releases all subscriptions belonging to a disconnected client.
-      socket?.destroy();
     }
   }
 
@@ -256,6 +383,12 @@ class IpcClient {
           'episodes': args['episodes'],
           if (args['sequential'] == true) 'sequential': true,
         }))['job_id'];
+      case 'setDownloadWatched':
+        return request(method, {
+          ...animeId,
+          'paths': args['paths'],
+          'watched': args['watched'],
+        });
       case 'removeDownload':
         return request(method, {...animeId, 'path': args['path']});
       case 'interruptDownload':

@@ -36,7 +36,7 @@ Future<void> main(List<String> args) async {
         }) as List).isNotEmpty) {
       throw StateError('IPC state did not survive service restart');
     }
-    print('IPC v4, history, favorites, status and durable progress passed');
+    print('IPC v5, history, favorites, status and durable progress passed');
     if (!args.contains('--live')) return;
     final pages = await Future.wait([
       for (final offset in [0, 50])

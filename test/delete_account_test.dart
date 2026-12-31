@@ -1,5 +1,5 @@
 import 'package:aniparser_mobile/app/theme.dart';
-import 'package:aniparser_mobile/features/account/account_page.dart';
+import 'package:aniparser_mobile/features/settings/account_settings_page.dart';
 import 'package:aniparser_mobile/core/failure_message.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
@@ -32,7 +32,7 @@ void main() {
           MaterialApp(
             theme: appTheme,
             home: Scaffold(
-              body: AccountPage(
+              body: AccountSettingsPage(
                 (method, args) async {
                   if (method == 'getAuthProviders')
                     return {
@@ -64,8 +64,7 @@ void main() {
                     'status': 'synced',
                   };
                 },
-                active: true,
-                onProfile: () {
+                onSignedOut: () {
                   refreshes++;
                 },
               ),

@@ -1,3 +1,4 @@
+import 'package:aniparser_core/schedule.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
@@ -25,13 +26,7 @@ class SchedulePage extends StatelessWidget {
     body: QueryView(
       (onCached) => loadCore(core, 'feed', {}, onCached),
       (data) {
-        int sortTime(RecordData r) {
-          final t = r['episodes']?['next_date'] as int?;
-          return t != null && t > 0 ? t : 9000000000000;
-        }
-
-        final items = rows(data).toList()
-          ..sort((a, b) => sortTime(a).compareTo(sortTime(b)));
+        final items = groupSchedule(rows(data));
         if (items.isEmpty) return const Center(child: Text('Расписание пусто'));
         final now = DateTime.now();
         final today = DateUtils.dateOnly(now);
@@ -54,13 +49,10 @@ class SchedulePage extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           itemCount: items.length,
           itemBuilder: (_, index) {
-            final item = items[index];
+            final item = items[index].item;
             final ep = item['episodes'] as RecordData? ?? {};
             final day = date(ep['next_date'], day: true);
-            final header =
-                index == 0 ||
-                day !=
-                    date(items[index - 1]['episodes']?['next_date'], day: true);
+            final header = items[index].header;
             String count(dynamic n) => n is int && n > 0 ? '$n' : '?';
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,

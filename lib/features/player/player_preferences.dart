@@ -1,3 +1,4 @@
+import 'package:aniparser_core/player_settings.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/core_api.dart';
@@ -35,20 +36,15 @@ class PlayerPreferences {
   final String? quality;
 
   static Future<PlayerPreferences> read(CoreCall core) async {
-    final snapshot = await core('appSettings', {});
-    if (snapshot is! RecordData) return const PlayerPreferences();
-    if (snapshot['stored'] == false) {
+    final values = await readPlayerSettings(core, () async {
       final legacy = await _legacyChannel.invokeMapMethod<String, Object?>(
         'get',
       );
       final buffer = await VideoBufferPreference.readLegacy();
-      if (legacy != null || buffer != null) {
-        final previous = fromValues({...?legacy, 'bufferSeconds': buffer});
-        final migrated = await update(core, previous.values, ifUnset: true);
-        return fromValues(migrated['settings']?['player']);
-      }
-    }
-    return fromValues(snapshot['settings']?['player']);
+      if (legacy == null && buffer == null) return null;
+      return fromValues({...?legacy, 'bufferSeconds': buffer}).values;
+    });
+    return fromValues(values);
   }
 
   static PlayerPreferences fromValues(Map<String, Object?>? values) {
@@ -104,18 +100,10 @@ class PlayerPreferences {
     CoreCall core,
     RecordData player, {
     bool ifUnset = false,
-  }) async => await core('updateAppSettings', {
-    'settings': {'player': player},
-    if (ifUnset) 'if_unset': true,
-  }) as RecordData;
+  }) => updatePlayerSettings(core, player, ifUnset: ifUnset);
 
-  Future<void> save(CoreCall core, PlayerPreferences previous) async {
-    final old = previous.values;
-    final patch = Map.fromEntries(
-      values.entries.where((entry) => old[entry.key] != entry.value),
-    );
-    if (patch.isNotEmpty) await update(core, patch);
-  }
+  Future<void> save(CoreCall core, PlayerPreferences previous) =>
+      savePlayerSettings(core, previous.values, values);
 }
 
 class VideoBufferPreference {

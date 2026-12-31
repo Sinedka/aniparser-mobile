@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/core_api.dart';
 import '../../core/failure_message.dart';
 import 'profile_editor.dart';
+import 'person_page.dart';
 
 String? inviteCode(String raw) {
   final value = raw.trim();
@@ -113,6 +114,7 @@ class FriendsPage extends StatefulWidget {
 class _FriendsState extends State<FriendsPage> {
   List<RecordData> people = [], suggestions = [];
   String? url, error;
+  int? hearts;
   bool reusable = false;
   bool busy = false, activeLink = false;
   late int section = widget.initialSection;
@@ -171,6 +173,7 @@ class _FriendsState extends State<FriendsPage> {
       }
       final result = await call('list_shared');
       if (!mounted) return;
+      hearts = result['hearts'];
       people = rows(result['people']);
       suggestions = rows(result['suggestions']);
       if (widget.focusRelation != null) {
@@ -225,6 +228,16 @@ class _FriendsState extends State<FriendsPage> {
         ),
       ) ??
       false;
+  Future<void> openPerson(String id, {String? invite}) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PersonPage(widget.core, id, invite: invite),
+      ),
+    );
+    if (mounted) await run('list');
+  }
+
   Future<void> preview(String code) async {
     if (busy) return;
     setState(() {
@@ -244,7 +257,7 @@ class _FriendsState extends State<FriendsPage> {
         });
     }
     if (!mounted) return;
-    final yes = await showDialog<bool>(
+    final yes = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         scrollable: true,
@@ -256,25 +269,32 @@ class _FriendsState extends State<FriendsPage> {
             const SizedBox(height: 12),
             Text(p['display_name'], style: Theme.of(ctx).textTheme.titleMedium),
             Text('@${p['username']}'),
+            if (p['profile_id'] is String)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'profile'),
+                child: const Text('Открыть профиль'),
+              ),
             const SizedBox(height: 16),
             const Text(
-              'Друг увидит ваше имя и @username. Дождитесь подтверждения заявки.',
+              'После подтверждения друг увидит списки и активность, открытые для друзей.',
             ),
           ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx),
             child: const Text('Отмена'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () => Navigator.pop(ctx, 'send'),
             child: const Text('Отправить заявку'),
           ),
         ],
       ),
     );
-    if (yes == true && mounted)
+    if (yes == 'profile' && mounted)
+      await openPerson(p['profile_id'], invite: code);
+    if (yes == 'send' && mounted)
       await run('request', body: {'code': code}, success: 'Заявка отправлена');
   }
 
@@ -433,12 +453,17 @@ class _FriendsState extends State<FriendsPage> {
       child: Column(
         children: [
           ListTile(
+            onTap: busy || p['profile_id'] == null
+                ? null
+                : () => openPerson(p['profile_id']),
             leading: CircleAvatar(
               child: Text(name.characters.first.toUpperCase()),
             ),
             title: Text(name),
             subtitle: Text('@${p['username']}'),
-            trailing: state == 'friend'
+            trailing: p['profile_id'] != null
+                ? const Icon(Icons.chevron_right)
+                : state == 'friend'
                 ? IconButton(
                     tooltip: 'Удалить из друзей',
                     onPressed: busy ? null : () => change('remove'),
@@ -533,6 +558,21 @@ class _FriendsState extends State<FriendsPage> {
       appBar: AppBar(
         title: const Text('Друзья'),
         actions: [
+          if (hearts != null)
+            Tooltip(
+              message: 'Сердечки на вашем профиле',
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.favorite_rounded,
+                    color: Color(0xfff43f5e),
+                    size: 20,
+                  ),
+                  const SizedBox(width: 5),
+                  Text('$hearts'),
+                ],
+              ),
+            ),
           IconButton(
             tooltip: 'Обновить',
             onPressed: busy ? null : () => run('list'),
@@ -575,7 +615,7 @@ class _FriendsState extends State<FriendsPage> {
                 const SizedBox(height: 20),
                 if (friends.isEmpty)
                   const Text(
-                    'Пока нет друзей. Ваша история и избранное остаются личными.',
+                    'Пока нет друзей. Отправьте приглашение или откройте ссылку друга.',
                   ),
                 for (final p in friends) person(p),
               ] else if (section == 1) ...[

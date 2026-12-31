@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:aniparser_core/policy.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -26,7 +27,8 @@ class OfflineMode extends ChangeNotifier with WidgetsBindingObserver {
   int _revision = 0;
   bool get online => _online;
   bool get manual => _manual;
-  bool get active => _manual || !_online;
+  bool get active =>
+      decide<bool>('offline', {'manual': _manual, 'online': _online});
 
   void _setOnline(bool value) {
     if (value == _online) return;

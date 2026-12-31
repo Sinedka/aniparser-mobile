@@ -19,6 +19,7 @@ import '../player/player_route.dart';
 import 'anime_metadata.dart';
 import '../account/friends_page.dart';
 import 'episode_browser.dart';
+import 'episode_alerts.dart';
 import 'studio_anime_page.dart';
 
 class AnimeDetailsPage extends StatefulWidget {
@@ -103,6 +104,7 @@ class _DetailsState extends State<AnimeDetailsPage> {
                       viewingOrder(order),
                       overview(
                         anime,
+                        sources: sources,
                         canPlay: downloaded || sources.isNotEmpty,
                       ),
                       EpisodeBrowser(
@@ -152,7 +154,11 @@ class _DetailsState extends State<AnimeDetailsPage> {
     );
   }
 
-  Widget overview(RecordData anime, {required bool canPlay}) {
+  Widget overview(
+    RecordData anime, {
+    required bool canPlay,
+    required List<RecordData> sources,
+  }) {
     final status = _WatchStatus.fromCode(anime['status']);
     final favorite = anime['favorite'] == true;
     final background = Theme.of(context).scaffoldBackgroundColor;
@@ -340,6 +346,13 @@ class _DetailsState extends State<AnimeDetailsPage> {
                       ),
                     ),
                     const SizedBox(width: 8),
+                    EpisodeAlertButton(
+                      key: ValueKey(widget.id),
+                      id: widget.id,
+                      title: titleOf(anime),
+                      sources: sources,
+                    ),
+                    const SizedBox(width: 4),
                     _FavoriteButton(
                       selected: favorite,
                       onPressed: busy

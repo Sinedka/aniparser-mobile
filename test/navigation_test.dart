@@ -5,6 +5,29 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Android pages keep their full size throughout opening', (
+    t,
+  ) async {
+    await t.pumpWidget(AniParser(core: (method, args) async => []));
+    await t.pumpAndSettle();
+    final navigator = t.state<NavigatorState>(find.byType(Navigator));
+    final viewport = t.getSize(find.byType(Navigator));
+    for (final route in ['/settings', '/settings/account', '/settings/logs']) {
+      unawaited(navigator.pushNamed<void>(route));
+      await t.pump();
+      for (final ms in [40, 80, 100]) {
+        await t.pump(Duration(milliseconds: ms));
+        final page = find.byType(Scaffold).last;
+        final size = t.getBottomRight(page) - t.getTopLeft(page);
+        expect(size.dx, closeTo(viewport.width, .01), reason: route);
+        expect(size.dy, closeTo(viewport.height, .01), reason: route);
+      }
+      await t.pumpAndSettle();
+      navigator.pop();
+      await t.pumpAndSettle();
+    }
+  });
+
   testWidgets('Anime details update during the opening transition', (t) async {
     final details = Completer<Map<String, dynamic>>();
     await t.pumpWidget(

@@ -13,6 +13,8 @@ import '../../shared/widgets/effects.dart';
 import '../downloads/download_queue.dart';
 import '../../diagnostics/journal.dart';
 import '../library/collections.dart';
+import '../account/presence.dart';
+import '../../shared/anime_record.dart';
 import 'episode_controls.dart';
 import 'episode_selection_panel.dart';
 import 'opening_clock.dart';
@@ -118,9 +120,10 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       setState(() => pictureInPicture = inPip);
     });
     unawaited(prepare());
-    saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (video?.value.isPlaying == true) unawaited(save(flush: false));
-    });
+    saveTimer = trackPlayback(
+      () => video?.value.isPlaying == true,
+      () => save(flush: false),
+    );
   }
 
   Future<void> applyBuffer(int seconds) async {
@@ -235,32 +238,16 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       );
       return;
     }
-    final savedEpisode = saved?['episode'] as String?;
-    final local =
-        downloadedSelection(
-          sources,
-          player: player ?? saved?['player'] as String?,
-          dubber: voice ?? saved?['dubber'] as String?,
-          episode: number ?? savedEpisode,
-        ) ??
-        (selection == null && savedEpisode != null
-            ? downloadedSelection(sources, episode: savedEpisode)
-            : null);
-    if (local ?? selection case final selected?) {
-      _select(selected);
-    } else {
-      source = defaultPlaybackSource(sources, saved?['player']);
-      dub = playbackIndex(dubbers, 'name', saved?['dubber']);
-      if (savedEpisode != null && removedPlayer(saved?['player'])) {
-        final fallback = findEpisode(
-          sources,
-          savedEpisode,
-          source,
-          saved?['dubber'],
-        );
-        if (fallback != null) _select(fallback);
-      }
-    }
+    _select(
+      initialPlayback(
+        sources,
+        saved,
+        selection,
+        player: player,
+        voice: voice,
+        number: number,
+      ),
+    );
     prepared = true;
     await load(resumeSaved: true, keepSettings: true);
   }
@@ -465,17 +452,17 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       if (matchEpisode != null)
         episode = playbackIndex(episodes, 'number', matchEpisode);
       position ??= sessionPositions[streamKey] ?? Duration.zero;
-      final (originalPlayer, originalDubber, _) = streamKey;
-      final sameOrigin =
-          saved?['player'] == originalPlayer &&
-          saved?['dubber'] == originalDubber;
-      if (resumeSaved && (sameOrigin || removedPlayer(saved?['player']))) {
-        if (sameOrigin && widget.selection == null) {
-          episode = playbackIndex(episodes, 'number', saved?['episode']);
-        }
-        if (current['number'] == saved?['episode'])
-          position = Duration(seconds: saved?['time'] ?? 0);
-      }
+      final resumed = resumePlaybackPosition(
+        episodes,
+        episode,
+        position,
+        streamKey,
+        saved,
+        resumeSaved: resumeSaved,
+        explicitSelection: widget.selection != null,
+      );
+      episode = resumed.episode;
+      position = resumed.position;
       loadingPosition = position;
       if (!qualityOnly) {
         quality = 0;
@@ -493,10 +480,9 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
         final options = cached ?? await resolveStreams(current);
         if (!alive()) return;
         streams = options;
-        final preferred = streams.indexWhere(
-          (stream) => '${stream['quality']}' == preferences.quality,
+        setState(
+          () => quality = preferredQuality(streams, preferences.quality),
         );
-        setState(() => quality = preferred < 0 ? 0 : preferred);
       }
       if (streams.isEmpty) throw StateError('Нет доступных потоков');
       try {
@@ -642,11 +628,7 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
           error != null ||
           options.isEmpty)
         return;
-      final stream =
-          options
-              .where((s) => '${s['quality']}' == preferences.quality)
-              .firstOrNull ??
-          options.first;
+      final stream = options[preferredQuality(options, preferences.quality)];
       final url = stream['url'];
       if (url is! String) return;
       nextIframe = item['iframe_url'] as String?;
@@ -775,6 +757,14 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     }
   }
 
+  PresenceReporter? presence;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    presence = Presence.of(context);
+  }
+
   void updatePlaybackWindow() {
     final value = video?.value;
     final playing =
@@ -786,6 +776,9 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
         !value.hasError;
     if (playing != keepScreenOn) {
       keepScreenOn = playing;
+      presence?.watching(
+        playing ? (id: id, title: titleOf(widget.anime)) : null,
+      );
       unawaited(
         _windowHint(
           screenChannel.invokeMethod<void>('setKeepScreenOn', playing),
@@ -891,11 +884,14 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       if (queue != null)
         unawaited(queue.markWatched(id, key.$1, key.$2, key.$3));
     }
-    if (completionHandled || !preferences.autoNext || adjacent(1) == null)
-      return;
-
+    final delay = autoNextDelay(
+      enabled: preferences.autoNext,
+      available: adjacent(1) != null,
+      handled: completionHandled,
+    );
+    if (delay == 0) return;
     completionHandled = true;
-    nextEpisodeSeconds = 5;
+    nextEpisodeSeconds = delay;
     nextEpisodeTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       if (sheet != null ||

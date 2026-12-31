@@ -17,7 +17,7 @@ final appTheme = ThemeData(
   pageTransitionsTheme: PageTransitionsTheme(
     builders: {
       ...const PageTransitionsTheme().builders,
-      TargetPlatform.android: const _DepthTransition(),
+      TargetPlatform.android: const _AndroidTransition(),
     },
   ),
   scaffoldBackgroundColor: background,
@@ -89,9 +89,9 @@ final appTheme = ThemeData(
   bottomSheetTheme: const BottomSheetThemeData(backgroundColor: panel),
 );
 
-// Keep Android's predictive back gesture and let the next page settle into place.
-class _DepthTransition extends PredictiveBackPageTransitionsBuilder {
-  const _DepthTransition();
+// Keep pages at full size on push and preserve Android predictive back.
+class _AndroidTransition extends PredictiveBackPageTransitionsBuilder {
+  const _AndroidTransition();
   @override
   Widget buildTransitions<T>(
     PageRoute<T> route,
@@ -106,12 +106,7 @@ class _DepthTransition extends PredictiveBackPageTransitionsBuilder {
       context,
       animation,
       secondaryAnimation,
-      ScaleTransition(
-        scale: animation
-            .drive(CurveTween(curve: Curves.easeOutCubic))
-            .drive(Tween(begin: .965, end: 1.0)),
-        child: child,
-      ),
+      child,
     );
   }
 }

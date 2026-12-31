@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -29,7 +28,7 @@ Future<dynamic> callCore(
       'Сервис ядра · ожидание для $method · ${timer.elapsedMilliseconds} мс',
     );
   }
-  return IpcClient(endpoint).call(method, args, onCached: onCached);
+  return _client(endpoint).call(method, args, onCached: onCached);
 }
 
 Future<String> _endpoint() async {
@@ -43,58 +42,60 @@ Future<String> _endpoint() async {
   return address;
 }
 
-// A dedicated IPC connection keeps the subscription independent of the
-// short-lived sockets used for commands. Disconnect releases the Core token.
+IpcClient? _shared;
+IpcClient _client(String endpoint) {
+  if (_shared != null) return _shared!;
+  if (!Platform.isAndroid) return _shared = IpcClient(endpoint);
+  const channel = MethodChannel('aniparser/core');
+  final client = IpcClient.embedded(
+    (line) => channel.invokeMethod<void>('send', line),
+  );
+  channel.setMethodCallHandler((call) async {
+    if (call.method == 'closed') {
+      client.disconnected();
+    } else if (call.method == 'frame') {
+      try {
+        client.receive(call.arguments as String);
+      } catch (error) {
+        client.disconnected(error);
+      }
+    }
+  });
+  return _shared = client;
+}
+
 Stream<RecordData> watchAccount() {
   late StreamController<RecordData> events;
-  Socket? socket;
+  StreamSubscription<RecordData>? subscription;
   Timer? retry;
   bool stopped = false;
-  Future<void> connect() async {
+  late Future<void> Function() connectAccount;
+  void reconnect() {
+    if (!stopped) retry = Timer(const Duration(seconds: 5), connectAccount);
+  }
+
+  Future<void> subscribe() async {
     try {
-      final endpoint = await _endpoint();
+      final address = await _endpoint();
       if (stopped) return;
-      final client = await Socket.connect(
-        InternetAddress(endpoint, type: InternetAddressType.unix),
-        0,
-        timeout: const Duration(seconds: 5),
+      subscription = _client(address).watchAccount().listen(
+        events.add,
+        onError: (Object error) => reconnect(),
+        onDone: reconnect,
+        cancelOnError: true,
       );
-      if (stopped) {
-        client.destroy();
-        return;
-      }
-      socket = client;
-      client.writeln(jsonEncode({'id': 1, 'method': 'subscribeSync'}));
-      await client.flush();
-      await for (final line
-          in client
-              .cast<List<int>>()
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())) {
-        final reply = jsonDecode(line);
-        if (stopped ||
-            reply is! RecordData ||
-            reply['id'] != 1 ||
-            reply['ok'] != true)
-          break;
-        final snapshot = reply['account'];
-        if (snapshot is RecordData) events.add(snapshot);
-      }
     } catch (_) {
-      // The Android service can restart independently of the activity.
-    } finally {
-      socket?.destroy();
-      socket = null;
-      if (!stopped) retry = Timer(const Duration(seconds: 5), connect);
+      reconnect();
     }
   }
 
+  connectAccount = subscribe;
   events = StreamController(
-    onListen: connect,
-    onCancel: () {
+    onListen: subscribe,
+    onCancel: () async {
       stopped = true;
       retry?.cancel();
-      socket?.destroy();
+      await subscription?.cancel();
     },
   );
   return events.stream;

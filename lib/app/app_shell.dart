@@ -15,12 +15,14 @@ class AppShell extends StatefulWidget {
     this.core, {
     super.key,
     this.initialTab = 0,
+    this.sessionRevision = 0,
     this.invite,
     this.collection = 'history',
     this.initialSearchFilters = const {},
   });
   final CoreCall core;
   final int initialTab;
+  final int sessionRevision;
   final String? invite;
   final String collection;
   final RecordData initialSearchFilters;
@@ -52,18 +54,20 @@ class _ShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     visited.add(tab);
+    final revision = (profileGeneration, widget.sessionRevision);
     final pages = [
       KeyedSubtree(
-        key: ValueKey("home$profileGeneration"),
+        key: ValueKey("home$revision"),
         child: HomePage(widget.core),
       ),
       SearchPage(widget.core, initialFilters: widget.initialSearchFilters),
       KeyedSubtree(
-        key: ValueKey("library$profileGeneration"),
+        key: ValueKey("library$revision"),
         child: LibraryPage(widget.core, widget.collection),
       ),
       AccountPage(
         widget.core,
+        key: ValueKey(widget.sessionRevision),
         active: tab == 3,
         invite: widget.invite,
         onProfile: () => setState(() => profileGeneration++),

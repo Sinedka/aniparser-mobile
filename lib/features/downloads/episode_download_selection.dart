@@ -1,16 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/core_api.dart';
 import '../../core/failure_message.dart';
 import '../player/playback_sources.dart';
 import 'download_queue.dart';
 
-typedef DownloadSelection = ({
-  RecordData anime,
-  String player,
-  String dubber,
-  List<String> episodes,
-});
+export 'package:aniparser_core/downloads.dart' show DownloadSelection;
 
 class EpisodeDownloadSelection extends StatefulWidget {
   const EpisodeDownloadSelection(this.selection, {super.key});
@@ -24,7 +18,6 @@ class EpisodeDownloadSelection extends StatefulWidget {
 
 class _EpisodeDownloadSelectionState extends State<EpisodeDownloadSelection>
     with AutomaticKeepAliveClientMixin {
-  static const maxEpisodesPerJob = 1000;
   final selected = <String>{};
   bool sequential = false;
   bool submitting = false;
@@ -32,27 +25,6 @@ class _EpisodeDownloadSelectionState extends State<EpisodeDownloadSelection>
 
   @override
   bool get wantKeepAlive => true;
-
-  Map<String, String> _statuses(DownloadQueue queue) {
-    final selection = widget.selection;
-    final id = selection.anime['anime_id'] as int;
-    return {
-      for (final job in queue.jobs)
-        if (job.anime['anime_id'] == id &&
-            job.player == selection.player &&
-            job.dubber == selection.dubber)
-          for (var i = 0; i < job.episodes.length; i++)
-            if (job.hasPending &&
-                !{'failed', 'cancelled'}.contains(job.progress[i].state))
-              job.episodes[i]: job.progress[i].state == 'paused'
-                  ? 'На паузе'
-                  : 'В очереди',
-      for (final file in queue.forAnime(id))
-        if (file['player'] == selection.player &&
-            file['dubber'] == selection.dubber)
-          file['episode'] as String: 'Скачана',
-    };
-  }
 
   Future<void> _range(List<String> available) async {
     final ordered = [...available]..sort(compareEpisodeNumbers);
@@ -115,19 +87,18 @@ class _EpisodeDownloadSelectionState extends State<EpisodeDownloadSelection>
     final queue = DownloadScope.of(context)!;
     final tabs = DefaultTabController.of(context);
     final selection = widget.selection;
-    final statuses = _statuses(queue);
-    final episodes = selection.episodes
-        .where((n) => selected.contains(n) && !statuses.containsKey(n))
-        .toList();
-    if (episodes.isEmpty) return;
-    if (sequential) episodes.sort(compareEpisodeNumbers);
+    final batches = queue.downloadBatches(
+      selection,
+      selected,
+      sequential: sequential,
+    );
+    if (batches.isEmpty) return;
     setState(() {
       submitting = true;
       error = null;
     });
     try {
-      for (var start = 0; start < episodes.length; start += maxEpisodesPerJob) {
-        final batch = episodes.skip(start).take(maxEpisodesPerJob).toList();
+      for (final batch in batches) {
         await queue.enqueue(
           selection.anime,
           selection.player,
@@ -161,7 +132,7 @@ class _EpisodeDownloadSelectionState extends State<EpisodeDownloadSelection>
   Widget build(BuildContext context) {
     super.build(context);
     final selection = widget.selection;
-    final statuses = _statuses(DownloadScope.of(context)!);
+    final statuses = DownloadScope.of(context)!.episodeStatuses(selection);
     final available = selection.episodes
         .where((n) => !statuses.containsKey(n))
         .toList();
