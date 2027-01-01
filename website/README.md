@@ -17,6 +17,8 @@
 Сессия на один час хранится в памяти сервера, браузер получает только
 HttpOnly Secure SameSite=Strict cookie. Перезапуск завершает сеансы панели.
 
+Список аккаунтов запрашивается с сервера по 15 строк. Фильтры и поиск применяются ко всей базе. Обновляйте panel.js и сервер вместе. Панель закрывает данные локально после истечения сеанса даже без сети. При неподтверждённом выходе серверная сессия может оставаться активной до истечения срока.
+
 Статистика включает тестовые аккаунты. Число сеансов отражает действующие
 записи устройств, а не количество людей онлайн. Время последней копии
 обновляется после SQLite integrity_check. Журнал показывает 20 последних
@@ -37,6 +39,7 @@ HttpOnly Secure SameSite=Strict cookie. Перезапуск завершает 
    Обновите бинарник из third_party/aniparser_core/sync, скрипт backup.py и
    установите panel.conf в /etc/systemd/system/aniparser-sync.service.d/.
    Порядок сборки описан в ../third_party/aniparser_core/sync/deploy/README.md.
+   Для отдельной панели достаточно panel.key. При подключении providers.conf нужен также providers.json.
    После daemon-reload перезапустите aniparser-sync и проверьте /api/health.
 2. Установите aniparser-web-acme.conf в /etc/nginx/conf.d, создайте
    /var/www/aniparser-web/.well-known/acme-challenge. Проверьте nginx -t

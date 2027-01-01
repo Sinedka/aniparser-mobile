@@ -28,7 +28,11 @@ class AccountPage extends StatefulWidget {
   State<AccountPage> createState() => _AccountState();
 }
 
-class _AccountState extends State<AccountPage> {
+class _AccountState extends State<AccountPage> with WidgetsBindingObserver {
+  bool get _foreground =>
+      (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+      AppLifecycleState.resumed;
+
   final email = TextEditingController(), password = TextEditingController();
   RecordData state = {};
   RecordData options = {};
@@ -50,6 +54,7 @@ class _AccountState extends State<AccountPage> {
   Future<void> refreshSocial() async {
     if (!mounted ||
         !widget.active ||
+        !_foreground ||
         loadingSocial ||
         state['signed_in'] != true ||
         state['status'] == 'expired' ||
@@ -58,15 +63,18 @@ class _AccountState extends State<AccountPage> {
     final owner = state['email'];
     loadingSocial = true;
     try {
-      final result = await widget.core('friends', {'action': 'list'});
+      final result = await widget.core('friends', {
+        'action': 'list',
+        'section': 'preview',
+      });
       if (mounted &&
           state['signed_in'] == true &&
           state['email'] == owner &&
           state['status'] != 'expired' &&
           result is RecordData) {
-        final preview = orderedFriends(rows(result['people'] ?? []))
-            .take(5)
-            .toList();
+        final preview = orderedFriends(
+          rows(result['preview'] ?? result['people'] ?? []),
+        ).take(5).toList();
         setState(() {
           hearts = result['hearts'] as int?;
           friends = preview;
@@ -141,8 +149,21 @@ class _AccountState extends State<AccountPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     refresh();
     loadOptions();
+    _scheduleRefresh();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _scheduleRefresh();
+    if (_foreground) unawaited(refresh());
+  }
+
+  void _scheduleRefresh() {
+    timer?.cancel();
+    if (!_foreground || !widget.active) return;
     timer = Timer.periodic(
       const Duration(seconds: 5),
       (t) => refresh(withSocial: t.tick % 6 == 0),
@@ -152,6 +173,7 @@ class _AccountState extends State<AccountPage> {
   @override
   void didUpdateWidget(AccountPage old) {
     super.didUpdateWidget(old);
+    if (widget.active != old.active) _scheduleRefresh();
     if (widget.active && !old.active) {
       refresh();
       loadOptions();
@@ -159,7 +181,7 @@ class _AccountState extends State<AccountPage> {
   }
 
   Future<void> refresh({bool withSocial = true}) async {
-    if (!widget.active || busy || reading) return;
+    if (!_foreground || !widget.active || busy || reading) return;
     reading = true;
     final g = generation;
     try {
@@ -178,6 +200,7 @@ class _AccountState extends State<AccountPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
     email.dispose();
     password.dispose();

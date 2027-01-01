@@ -7,6 +7,10 @@ import '../downloads/download_queue.dart';
 import 'playback_sources.dart';
 import 'player_page.dart';
 
+// Deep links can cover one player and subsequently open another. Android
+// orientation/UI preferences belong to the entire stack of active players.
+int _playerRoutes = 0;
+
 Future<void> openPlayer(
   BuildContext context,
   CoreCall core,
@@ -15,6 +19,7 @@ Future<void> openPlayer(
   PlaybackSelection? selection,
 }) async {
   final downloads = DownloadScope.read(context);
+  _playerRoutes++;
   try {
     await SystemChrome.setPreferredOrientations([
       DeviceOrientation.landscapeLeft,
@@ -49,13 +54,15 @@ Future<void> openPlayer(
       );
     }
   } finally {
-    try {
-      await Future.wait([
-        SystemChrome.setPreferredOrientations([]),
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge),
-      ]);
-    } on PlatformException {
-      // The parent screen is still usable if Android rejects the window hints.
+    if (--_playerRoutes == 0) {
+      try {
+        await Future.wait([
+          SystemChrome.setPreferredOrientations([]),
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge),
+        ]);
+      } on PlatformException {
+        // The parent screen is still usable if Android rejects the window hints.
+      }
     }
   }
 }

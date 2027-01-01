@@ -5,6 +5,37 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
+    'inactive account timer makes no IPC or social calls and resumes once',
+    (t) async {
+      final calls = <String>[];
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AccountPage(
+              (method, args) async {
+                calls.add(method);
+                return {'signed_in': true, 'email': 'viewer@example.org'};
+              },
+              active: true,
+              onProfile: () {},
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      calls.clear();
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await t.pump(const Duration(minutes: 1));
+      expect(calls, isEmpty);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(calls, ['getAccount', 'friends']);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'Account shows received hearts, refreshes and clears them for guests',
     (t) async {
       await t.binding.setSurfaceSize(const Size(320, 800));
@@ -19,6 +50,7 @@ void main() {
               (method, args) async {
                 if (method == 'friends') {
                   expect(args['action'], 'list');
+                  expect(args['section'], 'preview');
                   loads++;
                   return {'hearts': count};
                 }

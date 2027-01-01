@@ -11,6 +11,7 @@ JavaVM* vm=nullptr;
 jobject owner=nullptr;
 struct Service {
   Core core;
+  ~Service() { core.requestSyncStop(); }
   Server server{core};
   IpcServer ipc{server, {}};
 };
@@ -36,6 +37,12 @@ Java_ru_aniparser_aniparser_1mobile_CoreService_startServer(
   env->DeleteGlobalRef(owner);
   owner = nullptr;
   return JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_ru_aniparser_aniparser_1mobile_CoreService_trimAnimeCache(
+    JNIEnv *, jobject, jboolean critical) {
+  if (service) service->core.trimAnimeCache(critical == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL

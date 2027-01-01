@@ -93,6 +93,38 @@ void main() {
     await tap(find.text('Открыть'));
     expect(key, code);
   });
+  testWidgets(
+    'Retry creation with the same operation until the draft changes',
+    (t) async {
+      final ids = <String>[];
+      await t.pumpWidget(
+        MaterialApp(
+          theme: appTheme,
+          home: ListEditor((method, args) async {
+            if (args['action'] == 'save') {
+              ids.add(args['operation_id'] as String);
+              throw StateError('lost response');
+            }
+            return {};
+          }),
+        ),
+      );
+      Future<void> save() async {
+        await t.tap(find.byTooltip('Сохранить'));
+        await t.pumpAndSettle();
+      }
+
+      await t.enterText(find.byType(TextField).first, 'Первый');
+      await save();
+      await save();
+      await t.enterText(find.byType(TextField).first, 'Второй');
+      await save();
+      expect(ids, hasLength(3));
+      expect(ids.first, matches(RegExp(r'^[a-f0-9]{32}$')));
+      expect(ids[1], ids.first);
+      expect(ids[2], isNot(ids.first));
+    },
+  );
   testWidgets('Create an ordinary list with a note on a narrow phone', (
     t,
   ) async {

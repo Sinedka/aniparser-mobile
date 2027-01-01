@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
@@ -19,6 +22,21 @@ class _EditorState extends State<ListEditor> {
   late String kind = old['kind'] ?? 'top', audience = old['audience'] ?? 'none';
   final items = <RecordData>[];
   bool busy = false;
+  String? _pendingDraft, _operation;
+
+  String _operationFor(RecordData draft) {
+    final encoded = jsonEncode(draft);
+    if (_pendingDraft != encoded) {
+      final random = Random.secure();
+      _operation = List.generate(
+        16,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+      _pendingDraft = encoded;
+    }
+    return _operation!;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -44,16 +62,21 @@ class _EditorState extends State<ListEditor> {
       return notify('Добавьте аниме перед публикацией');
     setState(() => busy = true);
     try {
-      final data = await listCall(widget.core, 'save', {
-        if (widget.data != null) ...{
-          'list_id': old['list_id'],
-          'revision': old['revision'],
-        },
+      final draft = <String, dynamic>{
         'kind': kind,
         'title': title.text.trim(),
         'description': description.text.trim(),
         'audience': audience,
         'items': items,
+      };
+      final data = await listCall(widget.core, 'save', {
+        ...draft,
+        if (widget.data == null)
+          'operation_id': _operationFor(draft)
+        else ...{
+          'list_id': old['list_id'],
+          'revision': old['revision'],
+        },
       });
       listRevision.value++;
       if (mounted) Navigator.pop(context, data);

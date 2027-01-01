@@ -90,14 +90,13 @@ class MainActivity : FlutterActivity() {
 
     private var avatarResult: MethodChannel.Result? = null
     private var oauthResult: MethodChannel.Result? = null
-    internal fun finishOAuth(uri: android.net.Uri) {
-        val result = oauthResult ?: return
+    internal fun finishOAuth(uri: android.net.Uri): Boolean {
+        val result = oauthResult ?: return false
         oauthResult = null
         val code = uri.getQueryParameter("code")
         val state = uri.getQueryParameter("state")
         result.success(if (code != null && state != null) mapOf("code" to code, "state" to state) else null)
-        startActivity(Intent(this, MainActivity::class.java).addFlags(
-            Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        return true
     }
     private val waiting = mutableListOf<MethodChannel.Result>()
     private var bound = false
@@ -314,7 +313,8 @@ class MainActivity : FlutterActivity() {
             } else if (call.method != "endpoint") {
                 result.notImplemented()
             } else if (ready) {
-                result.success("embedded")
+                if (CoreService.isReady()) result.success("embedded")
+                else result.error("ipc", "Восстанавливается связь с ядром", null)
             } else {
                 waiting.add(result)
                 if (!bound) {
@@ -425,6 +425,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        if (OAuthCallback.owner.get() === this) OAuthCallback.owner.clear()
+        oauthResult = null
         offlineMode?.close()
         offlineMode = null
         videoExport?.close()
@@ -454,7 +456,18 @@ class OAuthCallback : android.app.Activity() {
         super.onCreate(savedInstanceState)
         val uri = intent.data
         if (uri?.scheme == "aniparser-auth" && uri.host == "callback" && uri.isHierarchical) {
-            owner.get()?.finishOAuth(uri)
+            val target = Intent(this, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            resumeOAuth(owner.get()?.let { activity -> { activity.finishOAuth(uri) } }) {
+                // A new process has no state/PKCE verifier. Never forward the
+                // old code or repeat a destructive operation automatically.
+                target.action = Intent.ACTION_VIEW
+                target.data = android.net.Uri.parse("app://aniparser/account")
+                android.widget.Toast.makeText(applicationContext,
+                    "Подтверждение прервано. Повторите действие в аккаунте.",
+                    android.widget.Toast.LENGTH_LONG).show()
+            }
+            startActivity(target)
         }
         finish()
     }

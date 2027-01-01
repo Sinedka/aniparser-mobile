@@ -16,6 +16,37 @@ void main() {
     client.receive(jsonEncode({'id': sent[index]['id'], 'ok': true, ...data}));
   }
 
+  test('breaking a shared transport fails pending calls once and allows one replacement subscription', () async {
+    final errors = <Object>[];
+    final old = client.watchAccount().listen((_) {}, onError: errors.add);
+    final request = expectLater(
+      client.request('getAccount'),
+      throwsA(anything),
+    );
+    client.disconnected();
+    client.disconnected();
+    await request;
+    await old.cancel();
+    expect(errors, hasLength(1));
+    final events = <Object>[];
+    final next = client.watchAccount().listen(events.add);
+    final current = client.request('getAccount');
+    reply(0, {
+      'account': {'generation': 1},
+    });
+    reply(2, {
+      'account': {'generation': 2},
+    });
+    reply(3, {
+      'account': {'generation': 2},
+    });
+    expect((await current)['account']['generation'], 2);
+    expect(events, [
+      {'generation': 2},
+    ]);
+    await next.cancel();
+  });
+
   test('sync, cached and out-of-order replies share one session', () async {
     final events = <Object>[];
     final subscription = client.watchAccount().listen(events.add);

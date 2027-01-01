@@ -36,8 +36,9 @@ class CoreService : Service() {
         const val CLEAR_LOGS = 3
         const val LOGS = "logs"
 
-        @Volatile private var current: CoreSession? = null
-        internal fun session() = checkNotNull(current) { "Core service is unavailable" }
+        private val sessions = SessionSlot<CoreSession> { it.isOpen }
+        internal fun isReady() = sessions.live != null
+        internal fun session() = checkNotNull(sessions.live) { "Core service is unavailable" }
     }
 
     // Null reads, an empty array forgets, otherwise encrypt before committing.
@@ -74,6 +75,19 @@ class CoreService : Service() {
 
     private external fun startServer(socket: Int): Boolean
     private external fun stopServer()
+    private external fun trimAnimeCache(critical: Boolean)
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // UI_HIDDEN alone is not a low-memory signal.
+        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
+        val critical = level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE
+        lifecycle.execute { if (running) trimAnimeCache(critical) }
+    }
+
     private external fun captureCoreLogs()
     private external fun readCoreLogs(clear: Boolean): ByteArray?
     private var running = false
@@ -107,7 +121,7 @@ class CoreService : Service() {
                 val reply = when (operation) {
                     READ_LOGS -> logReply(READ_LOGS)
                     CLEAR_LOGS -> logReply(CLEAR_LOGS, clear = true)
-                    else -> if (running) Message.obtain(null, READY) else logReply(0)
+                    else -> if (running && isReady()) Message.obtain(null, READY) else logReply(0)
                 }
                 requester?.send(reply)
             } catch (_: RemoteException) {
@@ -129,17 +143,7 @@ class CoreService : Service() {
                 libraryLoaded = true
                 prepareEnvironment()
                 record("Хранилище сертификатов готово · ${elapsed()} мс")
-                val pair = android.os.ParcelFileDescriptor.createSocketPair()
-                try {
-                    pair[0].use { check(startServer(it.fd)) { "Core startup failed" } }
-                    running = true
-                    current = CoreSession(pair[1])
-                } catch (error: Throwable) {
-                    pair[1].close()
-                    if (running) stopServer()
-                    running = false
-                    throw error
-                }
+                startTransport()
                 if (running) {
                     record("IPC готов · ${elapsed()} мс")
                 } else {
@@ -155,9 +159,61 @@ class CoreService : Service() {
         }
     }
 
+    // Only the lifecycle executor may start/stop the native singleton. Never
+    // restart directly from the reader thread that the server might be joining.
+    private fun startTransport() {
+        val pair = android.os.ParcelFileDescriptor.createSocketPair()
+        try {
+            pair[0].use {
+                check(startServer(it.fd)) { "Core startup failed" }
+                running = true
+            }
+            sessions.install(CoreSession(pair[1]) { closed ->
+                lifecycle.execute { transportLost(closed) }
+            })
+        } catch (error: Throwable) {
+            pair[1].close()
+            if (running) stopServer()
+            running = false
+            throw error
+        }
+    }
+
+    private var recovering = false
+    private var destroyed = false
+
+    private fun transportLost(closed: CoreSession) {
+        if (!sessions.retire(closed)) return
+        running = false
+        recovering = true
+        // Native job IDs are scoped to one server. Re-read the durable journal.
+        downloads?.close()
+        downloads = null
+        stopServer()
+        record("Обрыв IPC, перезапуск ядра", "error")
+        retryTransport(250L)
+    }
+
+    private fun retryTransport(delay: Long) {
+        main.postDelayed({
+            lifecycle.execute {
+                if (destroyed || !recovering) return@execute
+                try {
+                    startTransport()
+                    recovering = false
+                    record("Соединение с ядром восстановлено")
+                } catch (e: Exception) {
+                    record("Ошибка восстановления IPC · ${e.javaClass.simpleName}", "error")
+                    retryTransport((delay * 2).coerceAtMost(5000L))
+                }
+            }
+        }, delay)
+    }
+
     override fun onBind(intent: Intent): IBinder = readiness.binder
 
-    private val downloads by lazy { BackgroundDownloads(this) }
+    private var downloads: BackgroundDownloads? = null
+    private fun queue() = downloads ?: BackgroundDownloads(this).also { downloads = it }
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0
     private val wakeLock by lazy {
@@ -188,7 +244,7 @@ class CoreService : Service() {
             startForeground(NOTIFICATION_ID, notification("Подготовка загрузок"))
         } catch (e: RuntimeException) {
             Log.e("AniParser", "Cannot start foreground downloads", e)
-            lifecycle.execute { downloads.interruptPending() }
+            lifecycle.execute { queue().interruptPending() }
             finishDownloads(startId)
             return START_NOT_STICKY
         }
@@ -202,11 +258,16 @@ class CoreService : Service() {
         override fun run() {
             val id = generation
             lifecycle.execute {
+                if (destroyed) return@execute
+                if (recovering || (running && !isReady())) {
+                    main.post { if (generation == id) main.postDelayed(this, 1000L) }
+                    return@execute
+                }
                 val status = try {
-                    downloads.poll(running)
+                    queue().poll(running)
                 } catch (e: Exception) {
                     Log.e("AniParser", "Background queue unavailable", e)
-                    downloads.interruptPending()
+                    queue().interruptPending()
                     main.post { if (generation == id) finishDownloads(id) }
                     return@execute
                 }
@@ -246,7 +307,7 @@ class CoreService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        lifecycle.execute { downloads.interruptPending() }
+        lifecycle.execute { queue().interruptPending() }
         finishDownloads(generation)
     }
 
@@ -255,12 +316,11 @@ class CoreService : Service() {
         main.removeCallbacks(poll)
         releaseLock()
         lifecycle.execute {
-            downloads.close()
+            destroyed = true
+            downloads?.close()
             if (running) {
                 record("Остановка сервиса ядра")
-                val session = current
-                current = null
-                session?.close()
+                sessions.clear()?.close()
                 stopServer()
                 running = false
             }
@@ -302,7 +362,7 @@ class CoreService : Service() {
         val asset = "aniparser-python/$abi"
         val version = assets.open("$asset.version").bufferedReader().use { it.readText().trim() }
         val runtime = File(noBackupFilesDir, "media-python-$abi-$version")
-        if (runtime.isDirectory) return runtime
+        if (runtime.isDirectory) return runtime.also(::retireMediaRuntimes)
 
         val staging = Files.createTempDirectory(noBackupFilesDir.toPath(), "media-python-").toFile()
         try {
@@ -320,7 +380,7 @@ class CoreService : Service() {
                 }
             }
             Os.rename(staging.absolutePath, runtime.absolutePath)
-            return runtime
+            return runtime.also(::retireMediaRuntimes)
         } finally {
             staging.deleteRecursively()
         }

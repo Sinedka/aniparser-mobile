@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:aniparser_mobile/core/ipc_client.dart';
+import 'package:aniparser_mobile/core/failure_message.dart';
+import 'package:aniparser_mobile/diagnostics/journal.dart';
 import 'package:aniparser_mobile/features/anime/episode_browser.dart';
 import 'package:aniparser_mobile/features/downloads/download_queue.dart';
 import 'package:aniparser_mobile/features/downloads/downloads_page.dart';
@@ -17,6 +19,7 @@ class _RealHttp extends HttpOverrides {}
 
 class _PlaybackPlatform extends VideoPlayerPlatform {
   final sources = <DataSource>[];
+  final playing = <int>{};
   final speeds = <double>[];
   final seeks = <(int, Duration)>[];
   final events = <int, StreamController<VideoEvent>>{};
@@ -59,11 +62,18 @@ class _PlaybackPlatform extends VideoPlayerPlatform {
   }
 
   @override
-  Future<void> play(int playerId) async {}
+  Future<void> play(int playerId) async {
+    playing.add(playerId);
+  }
+
   @override
-  Future<void> pause(int playerId) async {}
+  Future<void> pause(int playerId) async {
+    playing.remove(playerId);
+  }
+
   @override
   Future<void> dispose(int playerId) async {
+    playing.remove(playerId);
     unawaited(events.remove(playerId)?.close());
   }
 
@@ -233,6 +243,128 @@ void main() {
     addTearDown(() => VideoPlayerPlatform.instance = oldPlatform);
     return platform;
   }
+
+  Widget onlinePlayer({bool failFirst = false}) {
+    var attempts = 0;
+    return PlayerPage(
+      (method, args) async {
+        if (method != 'streams') return null;
+        if (failFirst && attempts++ == 0)
+          throw const CoreFailure('network', 503);
+        return [
+          {'url': 'https://example.test/1.mp4'},
+        ];
+      },
+      const {
+        'anime_id': 42,
+        'title': 'Пример',
+        'save_data': {
+          'player': 'Kodik',
+          'dubber': 'Студия',
+          'episode': '1',
+          'time': 120,
+        },
+        'players': [
+          {
+            'name': 'Kodik',
+            'dubbers': [
+              {
+                'name': 'Студия',
+                'episodes': [
+                  {'number': '1', 'iframe_url': 'https://example.test/1'},
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    );
+  }
+
+  testWidgets('first automatic retry keeps saved position after HTTP 503', (
+    tester,
+  ) async {
+    final platform = installPlayer();
+    await tester.pumpWidget(MaterialApp(home: onlinePlayer(failFirst: true)));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(platform.seeks, [(1, const Duration(seconds: 120))]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('runtime error is recorded once without the media URL', (
+    tester,
+  ) async {
+    final platform = installPlayer();
+    await tester.pumpWidget(MaterialApp(home: onlinePlayer()));
+    await tester.pumpAndSettle();
+    appJournal.clear();
+    for (var i = 0; i < 2; i++) {
+      platform.events[1]!.addError(
+        PlatformException(
+          code: 'VideoError',
+          message: 'HTTP 403 https://private.test/secret',
+        ),
+      );
+      await tester.pump();
+    }
+    expect(
+      appJournal.entries.where(
+        (e) => e.message.contains('ошибка воспроизведения'),
+      ),
+      hasLength(1),
+    );
+    expect(
+      appJournal.entries.any((e) => e.message.contains('private.test')),
+      isFalse,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'covering a player pauses it and leaves PiP to only the visible player',
+    (tester) async {
+      final platform = installPlayer();
+      final nav = GlobalKey<NavigatorState>();
+      final hints = <Object?>[];
+      const pip = MethodChannel('aniparser/player_pip');
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(pip, (
+        call,
+      ) async {
+        hints.add(call.arguments);
+        return null;
+      });
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: nav, home: onlinePlayer()),
+      );
+      await tester.pumpAndSettle();
+      expect(platform.playing, {1});
+      unawaited(
+        nav.currentState!.push<void>(
+          MaterialPageRoute(builder: (_) => const Scaffold()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(platform.playing, isEmpty);
+      expect(hints.last, isNull);
+      unawaited(
+        nav.currentState!.push<void>(
+          MaterialPageRoute(builder: (_) => onlinePlayer()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(platform.playing, {2});
+      nav.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(platform.playing, isEmpty);
+      nav.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(platform.playing, {1});
+      expect(hints.last, isNotNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   for (final scenario in [
     'sparse downloads',

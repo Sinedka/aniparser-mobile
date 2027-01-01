@@ -38,11 +38,12 @@ internal object EpisodeAlerts {
     @Synchronized
     private fun migrate(app: Context) {
         val legacy = app.getSharedPreferences(CHANNEL, 0)
-        for ((key, raw) in legacy.all) {
-            if (raw !is String || key.toLongOrNull() == null) continue
-            request("importEpisodeAlerts", JSONObject().put("rule", JSONObject(raw)))
-            legacy.edit().remove(key).apply()
-        }
+        migrateAlertRules(legacy.all,
+            importRule = { request("importEpisodeAlerts", JSONObject().put("rule", it)) },
+            committed = { key -> legacy.edit().remove(key).apply() },
+            quarantine = { key, raw ->
+                legacy.edit().putString("invalid:$key", raw).remove(key).apply()
+            })
         if (legacy.contains("cursor")) legacy.edit().remove("cursor").apply()
     }
 

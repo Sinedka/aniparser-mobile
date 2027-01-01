@@ -17,7 +17,10 @@ import org.json.JSONObject
 
 /** The application owns both ends of a private socket pair. Dart uses numeric
  * IDs, background operations use strings, and all writes share one FIFO. */
-internal class CoreSession(private val descriptor: ParcelFileDescriptor) {
+internal class CoreSession(
+    private val descriptor: ParcelFileDescriptor,
+    private val onClosed: (CoreSession) -> Unit,
+) {
     private val input = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader()
     private val output = ParcelFileDescriptor.AutoCloseOutputStream(
         ParcelFileDescriptor.dup(descriptor.fileDescriptor))
@@ -26,6 +29,7 @@ internal class CoreSession(private val descriptor: ParcelFileDescriptor) {
     private val pending = ConcurrentHashMap<String, CompletableFuture<JSONObject>>()
     private val sequence = AtomicLong()
     private val closed = AtomicBoolean()
+    val isOpen get() = !closed.get()
     @Volatile private var channel: MethodChannel? = null
     private var syncId: Long? = null
 
@@ -117,5 +121,6 @@ internal class CoreSession(private val descriptor: ParcelFileDescriptor) {
             channel?.invokeMethod("closed", null)
             channel = null
         }
+        onClosed(this)
     }
 }

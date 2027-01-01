@@ -5,6 +5,7 @@ import 'package:aniparser_mobile/core/failure_message.dart';
 import 'package:aniparser_mobile/features/account/notifications_page.dart';
 import 'package:aniparser_mobile/features/home/home_page.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 RecordData event(String kind, int seq) => {
@@ -20,6 +21,40 @@ RecordData event(String kind, int seq) => {
 };
 
 void main() {
+  testWidgets(
+    'unavailable episode subscriptions do not block inbox and read_all',
+    (t) async {
+      const channel = MethodChannel('aniparser/ipc');
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        _,
+      ) async {
+        throw PlatformException(code: 'episodes');
+      });
+      final actions = <String>[];
+      final item = event('recommend', 17);
+      await t.pumpWidget(
+        MaterialApp(
+          home: NotificationsPage((method, args) async {
+            actions.add(args['action']);
+            if (args['action'] == 'read_all') item['unread'] = false;
+            return {
+              'notifications': [item],
+            };
+          }),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(
+        find.text('Не удалось обновить подписки на серии.'),
+        findsOneWidget,
+      );
+      await t.tap(find.text('Прочитать все'));
+      await t.pumpAndSettle();
+      expect(actions, ['inbox', 'read_all']);
+      expect(item['unread'], isFalse);
+    },
+  );
+
   testWidgets('Android tray link opens the inbox without marking it read', (
     t,
   ) async {

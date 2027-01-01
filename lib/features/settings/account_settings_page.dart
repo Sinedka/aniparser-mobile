@@ -73,7 +73,10 @@ class _AccountSettingsState extends State<AccountSettingsPage> {
       final result = await widget.core('logout', {}) as RecordData;
       if (!mounted) return;
       account = result;
-      message = 'Вы вышли из аккаунта.';
+      message = result['revocation_confirmed'] == false
+          ? 'Вы вышли на этом устройстве. Сервер не подтвердил завершение сеанса. '
+                'Откройте настройки аккаунта на другом устройстве и завершите этот сеанс.'
+          : 'Вы вышли из аккаунта.';
       widget.onSignedOut();
     } catch (_) {
       message = 'Не удалось выйти из аккаунта. Повторите попытку.';

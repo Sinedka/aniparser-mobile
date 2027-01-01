@@ -61,6 +61,8 @@ class _NotificationsState extends State<NotificationsPage> {
   List<RecordData> items = [];
   List<RecordData> subscriptions = [];
   bool busy = false;
+  bool _loadingSubscriptions = false;
+  bool _subscriptionFailure = false;
   String? error;
   Timer? timer;
   @override
@@ -80,6 +82,23 @@ class _NotificationsState extends State<NotificationsPage> {
     super.dispose();
   }
 
+  Future<void> _refreshSubscriptions() async {
+    if (_loadingSubscriptions) return;
+    _loadingSubscriptions = true;
+    try {
+      final result = await episodeAlerts();
+      if (mounted)
+        setState(() {
+          subscriptions = result;
+          _subscriptionFailure = false;
+        });
+    } catch (_) {
+      if (mounted) setState(() => _subscriptionFailure = true);
+    } finally {
+      _loadingSubscriptions = false;
+    }
+  }
+
   Future<void> load([String action = 'inbox', int? seq]) async {
     if (busy) return;
     setState(() {
@@ -87,8 +106,7 @@ class _NotificationsState extends State<NotificationsPage> {
       error = null;
     });
     try {
-      if (Platform.isAndroid) subscriptions = await episodeAlerts();
-      if (!mounted) return;
+      if (action == 'inbox') unawaited(_refreshSubscriptions());
       final result = await widget.core('friends', {
         'action': action,
         if (seq != null) 'seq': seq,
@@ -234,6 +252,8 @@ class _NotificationsState extends State<NotificationsPage> {
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
           children: [
             if (busy) const LinearProgressIndicator(),
+            if (_subscriptionFailure)
+              const Text('Не удалось обновить подписки на серии.'),
             if (subscriptions.isNotEmpty) ...[
               ListTile(
                 contentPadding: EdgeInsets.zero,

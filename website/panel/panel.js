@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const labels = {delete:'Удаление аккаунта',edit:'Изменение профиля',block:'Блокировка',unblock:'Разблокировка',device:'Выход с устройства',revoke:'Завершение всех сеансов'};
-let accounts = [], current, page = 0, generation = 0, expiry;
+let accounts = [], current, page = 0, generation = 0, expiry, searchTimer, deadline = 0, session = 0;
 const yes = value => value === '1' || value === 'true';
 const date = value => value && value !== '0' ? new Date(Number(value)*1000).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}) : 'Нет данных';
 function node(tag,text,style){
@@ -11,20 +11,33 @@ function node(tag,text,style){
   return el;
 }
 function gate(){
-  clearTimeout(expiry);
-  generation++;
+  clearTimeout(expiry);clearTimeout(searchTimer);
+  deadline=0;
+  generation++;session++;
+  clearRemoval();
   $('detail').close();
   $('gate').hidden=false;
   $('app').hidden=$('logout').hidden=true;
-  accounts=[];current=null;
-  for(const name of ['users','audit','stats','service','devices','email','created','error']) $(name).replaceChildren();
-  $('profile').reset();$('query').value='';$('password').value='';
+  accounts=[];current=null;page=0;
+  for(const name of ['users','audit','stats','service','devices','email','created','error','detailError','found','page']) $(name).replaceChildren();
+  $('profile').reset();$('filter').value='all';$('query').value='';$('password').value='';
 }
+function checkDeadline(){
+  if(deadline && Date.now()>=deadline) gate();
+}
+document.addEventListener('visibilitychange',checkDeadline);
+window.addEventListener('focus',checkDeadline);
 async function request(action,data={}){
+  const issued=session;
   const res=await fetch('/api/owner',{method:'POST',headers:{'Content-Type':'application/json','X-Ani-Panel':'1'},body:JSON.stringify({action,...data}),signal:AbortSignal.timeout(12000)});
+  checkDeadline();
+  if(issued!==session)throw Error('Сеанс завершён.');
   if(res.status===401){gate();throw Error(action==='login'?'Неверный ключ доступа.':'Войдите снова.')}
   if(!res.ok) throw Error(({403:'Проверьте ключ владельца.',400:'Проверьте поля профиля.',409:'Имя пользователя занято.',412:'Профиль изменён. Обновите список.',429:'Слишком много запросов. Повторите позже.'})[res.status]||'Сервис недоступен. Повторите позже.');
-  return res.json();
+  const body=await res.json();
+  checkDeadline();
+  if(issued!==session)throw Error('Сеанс завершён.');
+  return body;
 }
 function run(fn){
  return async event=>{
@@ -38,15 +51,12 @@ function run(fn){
   }finally{if(button)button.disabled=button.id==='destroy'&&!canErase()}
  };
 }
-function render(){
-  const q=$('query').value.trim().toLowerCase().replace(/^@/,'');
-  const results=accounts.filter(u=>[u.email,u.display,u.username].some(t=>t.toLowerCase().includes(q)) &&
-    ({all:true,live:+u.sessions>0,blocked:yes(u.blocked),unverified:!yes(u.verified)})[$('filter').value]);
-  const pages=Math.max(1,Math.ceil(results.length/15));
-  page=Math.min(page,pages-1);
-  $('found').textContent=results.length+' из '+accounts.length;
+function render(data){
+  const pages=Math.max(1,Math.ceil(data.found/data.size));
+  page=data.page;
+  $('found').textContent=data.found+' из '+data.total;
   $('users').replaceChildren();
-  for(const user of results.slice(page*15,page*15+15)){
+  for(const user of accounts){
     const row=node('button','','user');
     const who=node('span',user.display||user.email);
     who.append(node('small',[user.username?'@'+user.username:'',user.display?user.email:''].filter(Boolean).join(' · ')||'Профиль не заполнен'));
@@ -57,20 +67,26 @@ function render(){
     row.onclick=run(()=>openUser(user));
     $('users').append(row);
   }
-  if(!results.length)$('users').append(node('p','Аккаунты не найдены'));
+  if(!accounts.length)$('users').append(node('p','Аккаунты не найдены'));
   $('prev').disabled=!page;$('next').disabled=page===pages-1;
   $('page').textContent=(page+1)+' / '+pages;
 }
-async function load(){
-  const rev=++generation;
-  const data=await request('list');
+async function load(requestedPage=page){
+  const rev=++generation, started=Date.now();
+  const data=await request('list',{page:requestedPage,query:$('query').value,filter:$('filter').value});
   if(rev!==generation)return;
+  // Anchor the TTL to dispatch, not reception, so network latency cannot extend it.
+  const due=started+Math.max(0,Math.min(3600,Number(data.remaining)||0)-1)*1000;
+  deadline=Math.min(deadline||due,due);
+  if(deadline<=Date.now()){gate();return}
+  clearTimeout(expiry);
+  expiry=setTimeout(gate,deadline-Date.now());
   $('gate').hidden=true;$('app').hidden=$('logout').hidden=false;
   accounts=data.users;
   $('stats').replaceChildren();
   for(const [name,value] of [
-    ['Всего аккаунтов',accounts.length],['Активные сеансы',accounts.reduce((n,u)=>n+Number(u.sessions),0)],
-    ['Заблокировано',accounts.filter(u=>yes(u.blocked)).length],['Операции синхронизации',data.ops]]){
+    ['Всего аккаунтов',data.total],['Активные сеансы',data.sessions],
+    ['Заблокировано',data.blocked],['Операции синхронизации',data.ops]]){
     const card=node('div',name);
     card.append(node('strong',value.toLocaleString('ru-RU')));
     $('stats').append(card);
@@ -83,9 +99,7 @@ async function load(){
     $('audit').append(line);
   }
   if(!data.events.length)$('audit').append(node('p','Здесь появятся действия владельца с аккаунтами.'));
-  render();
-  clearTimeout(expiry);
-  expiry=setTimeout(run(load),Math.min(3600,data.remaining||3600)*1000+1000);
+  render(data);
 }
 async function openUser(user){
   clearRemoval();
@@ -124,12 +138,20 @@ $('signin').onsubmit=run(async()=>{
 $('profile').onsubmit=run(()=>change('edit',{username:$('handle').value,display:$('display').value,revision:+current.revision,removeAvatar:$('removeAvatar').checked}));
 $('revoke').onclick=run(()=>change('revoke'));
 $('block').onclick=run(()=>change(yes(current.blocked)?'unblock':'block'));
-$('logout').onclick=run(async()=>{await request('logout');gate()});
+$('logout').onclick=run(async()=>{
+  gate();
+  try{await request('logout')}
+  catch{throw Error('Панель закрыта. Сервер не подтвердил выход. Повторно войдите и завершите сеанс при наличии сети.')}
+});
 $('close').onclick=()=>$('detail').close();
 $('refresh').onclick=run(load);
-$('query').oninput=$('filter').onchange=()=>{page=0;render()};
-$('next').onclick=()=>{page++;render()};
-$('prev').onclick=()=>{page--;render()};
+$('query').oninput=$('filter').onchange=()=>{
+  page=0;generation++;
+  clearTimeout(searchTimer);
+  searchTimer=setTimeout(run(load),250);
+};
+$('next').onclick=()=>run(()=>load(page+1))();
+$('prev').onclick=()=>run(()=>load(Math.max(0,page-1)))();
 window.addEventListener('pageshow',e=>{if(e.persisted){gate();run(load)()}});
 load().catch(err=>{if(err.message!=='Войдите снова.')$('loginError').textContent='Не удалось подключиться к сервису.'});
 

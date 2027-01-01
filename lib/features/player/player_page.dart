@@ -66,7 +66,13 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   int? failureStatus;
   int? bufferDraft;
   bool savingBuffer = false;
-  bool controls = true, foreground = true, leaving = false;
+  static _PlayerState? _windowOwner;
+  bool _onTop = false;
+  bool get foreground =>
+      _onTop &&
+      (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+          AppLifecycleState.resumed;
+  bool controls = true, leaving = false;
   bool pictureInPicture = false, resumePlayback = false;
   bool keepScreenOn = false;
   double? pipAspectRatio;
@@ -91,7 +97,6 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   String? nextIframe;
   List<RecordData>? nextStreams;
   bool wasPlaying = false;
-  bool videoErrorLogged = false;
   Stopwatch? buffering;
   final finishedOpenings = <String>{};
   OpeningClock opening = OpeningClock.from(null);
@@ -112,13 +117,6 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.downloads?.addListener(_downloadsChanged);
-    pipChannel.setMethodCallHandler((call) async {
-      if (call.method != 'modeChanged') return;
-      final inPip = call.arguments == true;
-      if (!mounted || leaving || inPip == pictureInPicture) return;
-      if (inPip) opening.elapsed.stop();
-      setState(() => pictureInPicture = inPip);
-    });
     unawaited(prepare());
     saveTimer = trackPlayback(
       () => video?.value.isPlaying == true,
@@ -428,7 +426,6 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     bufferTimer?.cancel();
     bufferTimer = null;
     buffering = null;
-    videoErrorLogged = false;
     final old = video;
     video = null;
     clearTapSeek();
@@ -464,6 +461,9 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       episode = resumed.episode;
       position = resumed.position;
       loadingPosition = position;
+      // Preserve the intended seek across resolution/initialization failures
+      // before the controller has produced its first position event.
+      if (position > Duration.zero) sessionPositions[streamKey] = position;
       if (!qualityOnly) {
         quality = 0;
         opening.cancel();
@@ -531,7 +531,8 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       next.addListener(tick);
       if (autoplay) {
         final lifecycle = WidgetsBinding.instance.lifecycleState;
-        if (lifecycle == AppLifecycleState.hidden ||
+        if (!_onTop ||
+            lifecycle == AppLifecycleState.hidden ||
             lifecycle == AppLifecycleState.paused) {
           resumePlayback = true;
         } else {
@@ -667,6 +668,11 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   void _playbackFailed(Object? cause) {
     if (!mounted || leaving || error != null) return;
     final controller = video;
+    // Startup failures are logged in load(). Runtime errors can be repeated
+    // by the platform and are deduplicated by the error guard above.
+    if (controller != null) {
+      appJournal.add('Видео · ошибка воспроизведения', level: LogLevel.error);
+    }
     stableTimer?.cancel();
     stableTimer = null;
     scrubbing = false;
@@ -763,11 +769,48 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
   void didChangeDependencies() {
     super.didChangeDependencies();
     presence = Presence.of(context);
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (_onTop == current) return;
+    _onTop = current;
+    if (current) {
+      _windowOwner = this;
+      pipChannel.setMethodCallHandler((call) async {
+        if (call.method != 'modeChanged') return;
+        final inPip = call.arguments == true;
+        if (!mounted || !_onTop || leaving || inPip == pictureInPicture) return;
+        if (inPip) opening.elapsed.stop();
+        setState(() => pictureInPicture = inPip);
+      });
+    } else {
+      pictureInPicture = false;
+      _releaseWindow();
+    }
+    // pause/play trigger the controller's listeners. Wait until the navigator
+    // has finished rebuilding and ignore superseded route transitions.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || leaving || _onTop != current) return;
+      didChangeAppLifecycleState(
+        WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed,
+      );
+      updatePlaybackWindow();
+    });
+  }
+
+  void _releaseWindow() {
+    if (_windowOwner == this) {
+      updatePlaybackWindow();
+      pipChannel.setMethodCallHandler(null);
+      _windowOwner = null;
+    }
+    keepScreenOn = false;
+    pipAspectRatio = null;
   }
 
   void updatePlaybackWindow() {
+    if (_windowOwner != this) return;
     final value = video?.value;
     final playing =
+        _onTop &&
         !leaving &&
         error == null &&
         value != null &&
@@ -849,10 +892,6 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
       buffering = null;
       appJournal.add('Видео · буферизация · ${timer.elapsedMilliseconds} мс');
     }
-    if (v.hasError && !videoErrorLogged) {
-      videoErrorLogged = true;
-      appJournal.add('Видео · ошибка воспроизведения', level: LogLevel.error);
-    }
     if (wasPlaying && !v.isPlaying && v.isInitialized) save();
     wasPlaying = v.isPlaying;
     updatePlaybackWindow();
@@ -894,7 +933,8 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     nextEpisodeSeconds = delay;
     nextEpisodeTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final lifecycle = WidgetsBinding.instance.lifecycleState;
-      if (sheet != null ||
+      if (!_onTop ||
+          sheet != null ||
           lifecycle == AppLifecycleState.hidden ||
           lifecycle == AppLifecycleState.paused ||
           lifecycle == AppLifecycleState.detached)
@@ -1093,7 +1133,6 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    foreground = state == AppLifecycleState.resumed;
     if (!foreground) {
       if (video != null && warmed.isNotEmpty)
         unawaited(playbackTool<void>('cancel', video!.dataSource));
@@ -1104,10 +1143,12 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     if (leaving) return;
     // On Android both the notification shade and a visible PiP window leave
     // Flutter inactive. Paused is sent when the activity is no longer visible.
-    if (state == AppLifecycleState.paused && video?.value.isPlaying == true) {
+    if ((!_onTop || state == AppLifecycleState.paused) &&
+        video?.value.isPlaying == true) {
       resumePlayback = true;
       unawaited(_control((v) => v.pause()));
-    } else if (resumePlayback &&
+    } else if (_onTop &&
+        resumePlayback &&
         (state == AppLifecycleState.inactive || foreground)) {
       resumePlayback = false;
       unawaited(_control((v) => v.play()));
@@ -1157,9 +1198,8 @@ class _PlayerState extends State<PlayerPage> with WidgetsBindingObserver {
     saveTimer?.cancel();
     opening.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    pipChannel.setMethodCallHandler(null);
     leaving = true;
-    updatePlaybackWindow();
+    _releaseWindow();
     video?.removeListener(tick);
     if (video case final controller?) unawaited(_release(controller));
     super.dispose();
