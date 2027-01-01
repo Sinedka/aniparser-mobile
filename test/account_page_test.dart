@@ -5,6 +5,60 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
+    'Registration waits for email confirmation without opening a profile',
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(500, 1000));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      var profileCalls = 0;
+      var requests = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AccountPage(
+              (method, args) async {
+                if (method == 'getAuthProviders')
+                  return {
+                    'providers': [],
+                    'smtp': true,
+                    'require_verified_email': true,
+                  };
+                if (method == 'register') {
+                  expect(args['email'], 'verify@example.com');
+                  return {'signed_in': false, 'verification_pending': true};
+                }
+                if (method == 'requestVerification') {
+                  expect(args['email'], 'verify@example.com');
+                  requests++;
+                }
+                return {'signed_in': false};
+              },
+              active: true,
+              onProfile: () => profileCalls++,
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('Создать аккаунт'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField).at(0), 'verify@example.com');
+      await t.enterText(find.byType(TextField).at(1), 'testPassword123');
+      await t.tap(find.text('Зарегистрироваться'));
+      await t.pumpAndSettle();
+      expect(
+        find.textContaining('Аккаунт создан. Подтвердите почту'),
+        findsOneWidget,
+      );
+      expect(profileCalls, 0);
+      await t.tap(find.text('Отправить письмо подтверждения повторно'));
+      await t.pumpAndSettle();
+      expect(requests, 1);
+      expect(profileCalls, 0);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'inactive account timer makes no IPC or social calls and resumes once',
     (t) async {
       final calls = <String>[];

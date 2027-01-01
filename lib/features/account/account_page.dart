@@ -253,6 +253,16 @@ class _AccountState extends State<AccountPage> with WidgetsBindingObserver {
       }
       final result = await widget.core(method, args);
       if (!mounted) return;
+      if (method == 'register' &&
+          (result as RecordData)['verification_pending'] == true) {
+        updateAccount(result);
+        password.clear();
+        visible = false;
+        signup = false;
+        form = true;
+        message = 'Аккаунт создан. Подтвердите почту по ссылке в письме, затем войдите.';
+        return;
+      }
       updateAccount(result as RecordData);
       if (mounted && (method == 'syncNow' || hearts == null))
         unawaited(refreshSocial());
@@ -275,6 +285,11 @@ class _AccountState extends State<AccountPage> with WidgetsBindingObserver {
       if (!mounted) return;
       message = switch (e is CoreFailure ? e.status : null) {
         429 => 'Слишком много попыток. Попробуйте чуть позже.',
+        501 when method == 'register' => 'Регистрация по почте пока недоступна. Войдите через Google или GitHub.',
+        403
+            when method == 'login' &&
+                options['require_verified_email'] == true =>
+          'Подтвердите почту или проверьте, не заблокирован ли аккаунт.',
         501 when method == 'beginOAuth' => 'Этот способ входа пока недоступен.',
         501 => 'Восстановление по почте пока недоступно.',
         503 => 'Не удалось открыть защищённое хранилище.',
@@ -449,6 +464,19 @@ class _AccountState extends State<AccountPage> with WidgetsBindingObserver {
                         }),
                   child: Text(signup ? 'Зарегистрироваться' : 'Войти'),
                 ),
+                if (!signup &&
+                    options['smtp'] == true &&
+                    options['require_verified_email'] == true)
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => action('requestVerification', {
+                            'email': email.text.trim(),
+                          }),
+                    child: const Text(
+                      'Отправить письмо подтверждения повторно',
+                    ),
+                  ),
                 if (!signup && options['smtp'] == true)
                   TextButton(
                     onPressed: busy
