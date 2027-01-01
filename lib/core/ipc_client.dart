@@ -253,6 +253,8 @@ class IpcClient {
     );
     final animeId = {'anime_id': args['id']};
     switch (method) {
+      case 'animeLists':
+        return (await request(method, {'selection': args}))['account'];
       case 'friends':
       case 'getAuthProviders':
       case 'beginOAuth':
@@ -306,6 +308,8 @@ class IpcClient {
               if (args.containsKey(filter)) filter: args[filter],
           },
         }, (reply) => method == 'searchPage' ? reply : reply['results']);
+      case 'getStatuses':
+        return (await request(method, args))['statuses'];
       case 'details':
         late final local = Future.wait([
           request('isFavorite', animeId),

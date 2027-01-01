@@ -16,14 +16,12 @@ class AppShell extends StatefulWidget {
     super.key,
     this.initialTab = 0,
     this.sessionRevision = 0,
-    this.invite,
     this.collection = 'history',
     this.initialSearchFilters = const {},
   });
   final CoreCall core;
   final int initialTab;
   final int sessionRevision;
-  final String? invite;
   final String collection;
   final RecordData initialSearchFilters;
   @override
@@ -69,7 +67,6 @@ class _ShellState extends State<AppShell> {
         widget.core,
         key: ValueKey(widget.sessionRevision),
         active: tab == 3,
-        invite: widget.invite,
         onProfile: () => setState(() => profileGeneration++),
       ),
     ];

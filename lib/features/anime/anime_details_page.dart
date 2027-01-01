@@ -3,6 +3,8 @@ import 'dart:ui' show ImageFilter;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
+import '../lists/lists_page.dart';
+import '../lists/list_api.dart';
 import '../../core/failure_message.dart';
 import '../downloads/download_queue.dart';
 import '../downloads/downloads_page.dart';
@@ -159,7 +161,7 @@ class _DetailsState extends State<AnimeDetailsPage> {
     required bool canPlay,
     required List<RecordData> sources,
   }) {
-    final status = _WatchStatus.fromCode(anime['status']);
+    final status = WatchStatus.fromCode(anime['status']);
     final favorite = anime['favorite'] == true;
     final background = Theme.of(context).scaffoldBackgroundColor;
     final accent = Theme.of(context).colorScheme.primary;
@@ -187,7 +189,7 @@ class _DetailsState extends State<AnimeDetailsPage> {
                             sigmaY: 28,
                             tileMode: TileMode.clamp,
                           ),
-                          child: AnimeCover(anime),
+                          child: AnimeCover(anime, showStatus: false),
                         ),
                         DecoratedBox(
                           decoration: BoxDecoration(
@@ -382,6 +384,22 @@ class _DetailsState extends State<AnimeDetailsPage> {
                   icon: const Icon(Icons.send_outlined),
                   label: const Text('Посоветовать другу'),
                 ),
+                OutlinedButton.icon(
+                  onPressed: () => showListPage<void>(
+                    context,
+                    ListsPage(
+                      widget.core,
+                      mine: true,
+                      add: {
+                        'anime_id': widget.id,
+                        'title': titleOf(anime),
+                        'note': '',
+                      },
+                    ),
+                  ),
+                  icon: const Icon(Icons.playlist_add),
+                  label: const Text('Добавить в топ или список'),
+                ),
                 const SizedBox(height: 12),
               ],
             ),
@@ -392,32 +410,11 @@ class _DetailsState extends State<AnimeDetailsPage> {
   }
 }
 
-enum _WatchStatus {
-  unwatched(0, null, Color(0xff9ca3af)),
-  planned(1, 'planned', Color(0xff3b82f6)),
-  watching(2, 'watching', Color(0xff8b5cf6)),
-  completed(3, 'completed', Color(0xff22c55e)),
-  dropped(5, 'dropped', Color(0xffef4444));
-
-  const _WatchStatus(this.code, this.collection, this.color);
-
-  final int code;
-  final String? collection;
-  final Color color;
-
-  String get label => groups[collection] ?? 'Не смотрел';
-
-  static _WatchStatus fromCode(Object? code) => values.firstWhere(
-    (status) => status.code == code,
-    orElse: () => unwatched,
-  );
-}
-
 class _WatchStatusSelect extends StatelessWidget {
   const _WatchStatusSelect({required this.status, required this.onChanged});
 
-  final _WatchStatus status;
-  final ValueChanged<_WatchStatus?>? onChanged;
+  final WatchStatus status;
+  final ValueChanged<WatchStatus?>? onChanged;
 
   @override
   Widget build(BuildContext context) => AnimatedContainer(
@@ -430,7 +427,7 @@ class _WatchStatusSelect extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
     ),
     child: DropdownButtonHideUnderline(
-      child: DropdownButton<_WatchStatus>(
+      child: DropdownButton<WatchStatus>(
         value: status,
         onChanged: onChanged,
         isExpanded: true,
@@ -439,7 +436,7 @@ class _WatchStatusSelect extends StatelessWidget {
         icon: const Icon(Icons.expand_more_rounded),
         iconEnabledColor: status.color,
         items: [
-          for (final option in _WatchStatus.values)
+          for (final option in WatchStatus.values)
             DropdownMenuItem(
               value: option,
               child: Row(

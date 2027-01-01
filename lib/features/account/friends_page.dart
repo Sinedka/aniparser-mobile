@@ -5,15 +5,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
 import '../../core/failure_message.dart';
-import 'profile_editor.dart';
+import 'profile_link.dart';
+import 'friend_status.dart';
+import 'profile_hearts.dart';
 import 'person_page.dart';
-
-String? inviteCode(String raw) {
-  final value = raw.trim();
-  return RegExp(r'^(?:https://aniparser\.site/invite/#)?([A-Z2-7]{26})$')
-      .firstMatch(value)
-      ?.group(1);
-}
 
 String _error(Object e, String action) =>
     switch (e is CoreFailure ? e.status : null) {
@@ -30,8 +25,6 @@ String _error(Object e, String action) =>
             ? 'Сначала уберите одну из отправленных рекомендаций.'
             : 'Достигнут лимит в 100 друзей и заявок.',
       429 => 'Подождите немного и повторите попытку.',
-      400 when action == 'preview' || action == 'request' =>
-        'Проверьте ссылку. Добавить себя нельзя.',
       _ => 'Не удалось связаться с сервисом. Проверьте подключение.',
     };
 
@@ -44,9 +37,7 @@ Future<void> recommendAnime(
   try {
     final data = await core('friends', {'action': 'list'});
     if (!context.mounted) return;
-    final friends = rows(data['people'])
-        .where((p) => p['state'] == 'friend')
-        .toList();
+    final friends = orderedFriends(rows(data['people']));
     final person = await showModalBottomSheet<RecordData>(
       context: context,
       useSafeArea: true,
@@ -66,10 +57,8 @@ Future<void> recommendAnime(
             if (friends.isEmpty)
               const Text('Добавьте друзей в разделе «Аккаунт → Друзья».'),
             for (final p in friends)
-              ListTile(
-                leading: const Icon(Icons.person_outline),
-                title: Text(p['display_name']),
-                subtitle: Text('@${p['username']}'),
+              FriendTile(
+                p,
                 trailing: const Icon(Icons.send_outlined),
                 onTap: () => Navigator.pop(ctx, p),
               ),
@@ -99,14 +88,12 @@ class FriendsPage extends StatefulWidget {
   const FriendsPage(
     this.core, {
     super.key,
-    this.invite,
     this.initialSection = 0,
     this.focusRelation,
   });
   final int initialSection;
   final String? focusRelation;
   final CoreCall core;
-  final String? invite;
   @override
   State<FriendsPage> createState() => _FriendsState();
 }
@@ -115,14 +102,13 @@ class _FriendsState extends State<FriendsPage> {
   List<RecordData> people = [], suggestions = [];
   String? url, error;
   int? hearts;
-  bool reusable = false;
-  bool busy = false, activeLink = false;
+  bool busy = false;
   late int section = widget.initialSection;
   Timer? timer;
   @override
   void initState() {
     super.initState();
-    unawaited(start());
+    unawaited(run('list'));
     timer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (!busy &&
           ModalRoute.of(context)?.isCurrent == true &&
@@ -135,11 +121,6 @@ class _FriendsState extends State<FriendsPage> {
   void dispose() {
     timer?.cancel();
     super.dispose();
-  }
-
-  Future<void> start() async {
-    await run('list');
-    if (mounted && widget.invite != null) await preview(widget.invite!);
   }
 
   Future<RecordData> call(String action, [RecordData body = const {}]) async =>
@@ -156,22 +137,13 @@ class _FriendsState extends State<FriendsPage> {
     });
     try {
       if (action != 'list') {
-        final result = await call(action, body);
+        await call(action, body);
         if (!mounted) return;
-        if (action == 'create_shared') {
-          url = result['url'];
-          activeLink = reusable = true;
-        }
-        if (action == 'revoke') {
-          url = null;
-          activeLink = reusable = false;
-        }
-        if (action == 'request') section = 1;
         if (success != null)
           ScaffoldMessenger.of(context)
               .showSnackBar(SnackBar(content: Text(success)));
       }
-      final result = await call('list_shared');
+      final result = await call('list');
       if (!mounted) return;
       hearts = result['hearts'];
       people = rows(result['people']);
@@ -185,11 +157,9 @@ class _FriendsState extends State<FriendsPage> {
           people.insert(0, people.removeAt(index));
         }
       }
-      reusable = result['reusable'] == true;
-      activeLink = reusable || (result['expires'] ?? 0) > 0;
-      final shared = result['url'] as String?;
-      url = reusable && shared != null && inviteCode(shared) != null
-          ? shared
+      final id = result['profile_id'] as String?;
+      url = id != null && profileIdPattern.hasMatch(id)
+          ? '$profileBase$id'
           : null;
     } catch (e) {
       if (!mounted) return;
@@ -197,8 +167,11 @@ class _FriendsState extends State<FriendsPage> {
         people = [];
         suggestions = [];
         url = null;
-        activeLink = false;
       }
+      if (action == 'list')
+        people = [
+          for (final p in people) {...p, 'presence': null},
+        ];
       error = _error(e, action);
     } finally {
       if (mounted)
@@ -228,74 +201,12 @@ class _FriendsState extends State<FriendsPage> {
         ),
       ) ??
       false;
-  Future<void> openPerson(String id, {String? invite}) async {
+  Future<void> openPerson(String id) async {
     await Navigator.push<void>(
       context,
-      MaterialPageRoute(
-        builder: (_) => PersonPage(widget.core, id, invite: invite),
-      ),
+      MaterialPageRoute(builder: (_) => PersonPage(widget.core, id)),
     );
     if (mounted) await run('list');
-  }
-
-  Future<void> preview(String code) async {
-    if (busy) return;
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    RecordData p;
-    try {
-      p = await call('preview', {'code': code});
-    } catch (e) {
-      if (mounted) error = _error(e, 'preview');
-      return;
-    } finally {
-      if (mounted)
-        setState(() {
-          busy = false;
-        });
-    }
-    if (!mounted) return;
-    final yes = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        scrollable: true,
-        title: const Text('Приглашение в друзья'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            profileAvatar(ctx, p['avatar'] ?? ''),
-            const SizedBox(height: 12),
-            Text(p['display_name'], style: Theme.of(ctx).textTheme.titleMedium),
-            Text('@${p['username']}'),
-            if (p['profile_id'] is String)
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, 'profile'),
-                child: const Text('Открыть профиль'),
-              ),
-            const SizedBox(height: 16),
-            const Text(
-              'После подтверждения друг увидит списки и активность, открытые для друзей.',
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, 'send'),
-            child: const Text('Отправить заявку'),
-          ),
-        ],
-      ),
-    );
-    if (yes == 'profile' && mounted)
-      await openPerson(p['profile_id'], invite: code);
-    if (yes == 'send' && mounted)
-      await run('request', body: {'code': code}, success: 'Заявка отправлена');
   }
 
   Future<void> enter() async {
@@ -310,8 +221,8 @@ class _FriendsState extends State<FriendsPage> {
             autofocus: true,
             autocorrect: false,
             enableSuggestions: false,
-            onChanged: (v) => update(() => parsed = inviteCode(v)),
-            decoration: const InputDecoration(labelText: 'Ссылка или код'),
+            onChanged: (v) => update(() => parsed = parseProfileLink(v)),
+            decoration: const InputDecoration(labelText: 'Ссылка на профиль'),
           ),
           actions: [
             TextButton(
@@ -328,22 +239,7 @@ class _FriendsState extends State<FriendsPage> {
         ),
       ),
     );
-    if (code != null && mounted) await preview(code);
-  }
-
-  Future<void> create() async {
-    if (activeLink &&
-        !await confirm(
-          'Заменить ссылку?',
-          'Заменить',
-          text: 'Предыдущая ссылка сразу перестанет работать.',
-        ))
-      return;
-    if (mounted)
-      await run(
-        'create_shared',
-        success: activeLink ? 'Ссылка заменена' : 'Ссылка создана',
-      );
+    if (code != null && mounted) await openPerson(code);
   }
 
   Future<void> copy() async {
@@ -362,75 +258,56 @@ class _FriendsState extends State<FriendsPage> {
     if (url == null) return;
     try {
       await const MethodChannel('aniparser/ipc')
-          .invokeMethod('shareFriendLink', url);
+          .invokeMethod('shareProfileLink', url);
     } catch (_) {
       if (mounted) await copy();
     }
   }
 
-  Widget invites() => Card(
+  Widget profileLinks() => Card(
     margin: EdgeInsets.zero,
     child: Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Пригласить друга',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 6),
-          Text(
-            activeLink && !reusable
-                ? 'Старая ссылка одноразовая. Замените её, чтобы приглашать нескольких друзей без ограничения по времени.'
-                : 'Одну ссылку можно отправить нескольким людям. Она действует, пока вы её не замените или не отзовёте. Каждую заявку вы подтверждаете отдельно.',
-          ),
-          if (reusable && url == null)
-            const Text('Не удалось восстановить ссылку. Её можно заменить.'),
-          const SizedBox(height: 14),
           if (url != null) ...[
-            FilledButton.icon(
-              onPressed: busy ? null : share,
-              icon: const Icon(Icons.share_outlined),
-              label: const Text('Поделиться ссылкой'),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: busy ? null : share,
+                    icon: const Icon(Icons.share_outlined),
+                    label: const Text(
+                      'Поделиться профилем',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Скопировать ссылку',
+                  onPressed: busy ? null : copy,
+                  icon: const Icon(Icons.copy_outlined),
+                ),
+              ],
             ),
-            OutlinedButton.icon(
-              onPressed: busy ? null : copy,
-              icon: const Icon(Icons.copy_rounded),
-              label: const Text('Скопировать'),
-            ),
-            TextButton.icon(
-              onPressed: busy ? null : create,
-              icon: const Icon(Icons.autorenew),
-              label: const Text('Заменить ссылку'),
-            ),
-          ] else
-            FilledButton.icon(
-              onPressed: busy ? null : create,
-              icon: const Icon(Icons.add_link),
-              label: Text(activeLink ? 'Заменить ссылку' : 'Создать ссылку'),
-            ),
-          if (activeLink)
-            TextButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      if (await confirm('Отозвать ссылку?', 'Отозвать') &&
-                          mounted)
-                        await run('revoke');
-                    },
-              child: const Text('Отозвать ссылку'),
-            ),
-          TextButton(
+            const SizedBox(height: 8),
+          ],
+          OutlinedButton.icon(
             onPressed: busy ? null : enter,
-            child: const Text('Ввести ссылку'),
+            icon: const Icon(Icons.link),
+            label: const Text(
+              'Открыть профиль по ссылке',
+              textAlign: TextAlign.center,
+            ),
           ),
         ],
       ),
     ),
   );
+
   Widget person(RecordData p) {
-    final state = p['state'], name = p['display_name'] as String;
+    final state = p['state'];
     Future<void> change(String action) async {
       if (action == 'remove' &&
           !await confirm(
@@ -452,15 +329,11 @@ class _FriendsState extends State<FriendsPage> {
       margin: const EdgeInsets.only(bottom: 10),
       child: Column(
         children: [
-          ListTile(
+          FriendTile(
+            p,
             onTap: busy || p['profile_id'] == null
                 ? null
                 : () => openPerson(p['profile_id']),
-            leading: CircleAvatar(
-              child: Text(name.characters.first.toUpperCase()),
-            ),
-            title: Text(name),
-            subtitle: Text('@${p['username']}'),
             trailing: p['profile_id'] != null
                 ? const Icon(Icons.chevron_right)
                 : state == 'friend'
@@ -510,7 +383,13 @@ class _FriendsState extends State<FriendsPage> {
         children: [
           ListTile(
             title: Text(item['title']),
-            subtitle: Text('${mine ? 'Для' : 'От'} @${friend['username']}'),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${mine ? 'Для' : 'От'} @${friend['username']}'),
+                FriendStatus(friend),
+              ],
+            ),
             leading: const Icon(Icons.play_circle_outline),
             trailing: const Icon(Icons.chevron_right),
             onTap: () =>
@@ -551,28 +430,14 @@ class _FriendsState extends State<FriendsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final friends = people.where((p) => p['state'] == 'friend').toList();
+    final friends = orderedFriends(people);
     final incoming = people.where((p) => p['state'] == 'incoming').toList();
     final outgoing = people.where((p) => p['state'] == 'outgoing').toList();
     return Scaffold(
       appBar: AppBar(
         title: const Text('Друзья'),
         actions: [
-          if (hearts != null)
-            Tooltip(
-              message: 'Сердечки на вашем профиле',
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.favorite_rounded,
-                    color: Color(0xfff43f5e),
-                    size: 20,
-                  ),
-                  const SizedBox(width: 5),
-                  Text('$hearts'),
-                ],
-              ),
-            ),
+          if (hearts != null) ProfileHearts(hearts!),
           IconButton(
             tooltip: 'Обновить',
             onPressed: busy ? null : () => run('list'),
@@ -611,11 +476,11 @@ class _FriendsState extends State<FriendsPage> {
               ),
               const SizedBox(height: 12),
               if (section == 0) ...[
-                invites(),
+                profileLinks(),
                 const SizedBox(height: 20),
                 if (friends.isEmpty)
                   const Text(
-                    'Пока нет друзей. Отправьте приглашение или откройте ссылку друга.',
+                    'Пока нет друзей. Поделитесь профилем или откройте ссылку друга.',
                   ),
                 for (final p in friends) person(p),
               ] else if (section == 1) ...[

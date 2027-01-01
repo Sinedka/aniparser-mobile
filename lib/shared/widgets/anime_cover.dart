@@ -6,14 +6,22 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/offline_mode.dart';
 import '../../core/core_api.dart';
 import '../../features/downloads/download_queue.dart';
+import '../../features/library/collections.dart';
+import '../../features/library/poster_statuses.dart';
 import '../anime_record.dart';
 import '../../diagnostics/journal.dart';
 
 class AnimeCover extends StatefulWidget {
-  const AnimeCover(this.item, {super.key, this.lookupDownloaded = false});
+  const AnimeCover(
+    this.item, {
+    super.key,
+    this.lookupDownloaded = false,
+    this.showStatus = true,
+  });
 
   final RecordData item;
   final bool lookupDownloaded;
+  final bool showStatus;
 
   @override
   State<AnimeCover> createState() => _AnimeCoverState();
@@ -90,7 +98,7 @@ class _AnimeCoverState extends State<AnimeCover> {
             fallback: fallback,
             reveal: reveal,
           );
-    return ClipRRect(
+    final cover = ClipRRect(
       borderRadius: BorderRadius.circular(13),
       child: AspectRatio(
         aspectRatio: 5 / 7,
@@ -104,7 +112,32 @@ class _AnimeCoverState extends State<AnimeCover> {
               ),
       ),
     );
+    if (!widget.showStatus) return cover;
+    final initial = WatchStatus.fromCode(widget.item['status']);
+    final statuses = PosterStatuses.of(context);
+    if (statuses == null || id is! int || id <= 0) {
+      return _frame(initial, cover);
+    }
+    return ValueListenableBuilder(
+      valueListenable: statuses.lookup(id),
+      child: cover,
+      builder: (_, status, child) => _frame(status ?? initial, child!),
+    );
   }
+
+  Widget _frame(WatchStatus status, Widget cover) => Semantics(
+    label: status == WatchStatus.unwatched ? null : status.label,
+    child: DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(13),
+        border: status == WatchStatus.unwatched
+            ? null
+            : Border.all(color: status.color, width: 2.5),
+      ),
+      child: cover,
+    ),
+  );
 }
 
 class _NetworkCover extends StatefulWidget {

@@ -31,6 +31,7 @@ class ProfileEditor extends StatefulWidget {
 class _ProfileEditorState extends State<ProfileEditor> {
   late final name = TextEditingController(text: widget.profile['display_name']);
   late final handle = TextEditingController(text: widget.profile['username']);
+  late final bio = TextEditingController(text: widget.profile['bio']);
   late String avatar = widget.profile['avatar'] ?? '';
   final form = GlobalKey<FormState>();
   bool busy = false;
@@ -39,6 +40,7 @@ class _ProfileEditorState extends State<ProfileEditor> {
   void dispose() {
     name.dispose();
     handle.dispose();
+    bio.dispose();
     super.dispose();
   }
 
@@ -69,6 +71,7 @@ class _ProfileEditorState extends State<ProfileEditor> {
         'profile': {
           'username': handle.text.trim().toLowerCase(),
           'display_name': name.text.trim(),
+          'bio': bio.text.trim(),
           'avatar': avatar,
           'revision': widget.profile['revision'] ?? 0,
         },
@@ -82,7 +85,7 @@ class _ProfileEditorState extends State<ProfileEditor> {
           409 => 'Это имя пользователя уже занято.',
           412 => 'Профиль изменён на другом устройстве. Синхронизируйте данные и снова откройте редактор.',
           401 => 'Сессия истекла. Войдите снова.',
-          400 => 'Проверьте имя и фотографию.',
+          400 => 'Проверьте имя, описание и фотографию.',
           _ =>
             'Профиль не сохранён. Проверьте подключение и повторите попытку.',
         };
@@ -149,6 +152,25 @@ class _ProfileEditorState extends State<ProfileEditor> {
                   RegExp(r'^[a-zA-Z0-9_]{3,24}$').hasMatch(v?.trim() ?? '')
                   ? null
                   : 'Используйте латинские буквы, цифры и _',
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: bio,
+              enabled: !busy,
+              minLines: 2,
+              maxLines: 5,
+              maxLength: 300,
+              keyboardType: TextInputType.multiline,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'О себе',
+                helperText: 'Видно всем, кто открывает профиль',
+                helperMaxLines: 3,
+                errorMaxLines: 2,
+              ),
+              validator: (v) => (v?.trim().runes.length ?? 0) > 300
+                  ? 'Сократите описание до 300 символов'
+                  : null,
             ),
             if (error != null)
               Padding(

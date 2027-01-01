@@ -4,6 +4,7 @@ import '../../core/core_api.dart';
 import '../../shared/widgets/page_header.dart';
 import '../account/account_date.dart';
 import '../account/delete_account.dart';
+import '../account/profile_editor.dart';
 import 'privacy_page.dart';
 
 class AccountSettingsPage extends StatefulWidget {
@@ -42,6 +43,24 @@ class _AccountSettingsState extends State<AccountSettingsPage> {
           : 'Не удалось отвязать устройство. Проверьте подключение.';
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> editProfile() async {
+    final result = await Navigator.push<RecordData>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ProfileEditor(
+          widget.core,
+          account!['profile'] ?? <String, dynamic>{},
+        ),
+      ),
+    );
+    if (mounted && result != null) {
+      setState(() {
+        account = result;
+        message = null;
+      });
     }
   }
 
@@ -95,6 +114,7 @@ class _AccountSettingsState extends State<AccountSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final profile = account?['profile'] as RecordData? ?? {};
     final devices = account?['devices'] as List? ?? const [];
     final theme = Theme.of(context);
     return Scaffold(
@@ -115,7 +135,30 @@ class _AccountSettingsState extends State<AccountSettingsPage> {
                   'Войдите в аккаунт на вкладке «Аккаунт» внизу экрана.',
                 ),
             ] else ...[
-              Text(account!['email'] ?? '', style: theme.textTheme.titleMedium),
+              Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  leading: profileAvatar(
+                    context,
+                    profile['avatar'] ?? '',
+                    radius: 24,
+                  ),
+                  title: Text(profile['display_name'] ?? 'Мой профиль'),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(account!['email'] ?? ''),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Редактировать профиль',
+                        style: TextStyle(color: theme.colorScheme.primary),
+                      ),
+                    ],
+                  ),
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: busy ? null : editProfile,
+                ),
+              ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: busy ? null : logout,

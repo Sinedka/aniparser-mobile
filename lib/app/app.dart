@@ -8,15 +8,20 @@ import '../core/ipc_core.dart';
 import '../diagnostics/journal.dart';
 import '../features/account/notifications_page.dart';
 import '../features/account/presence.dart';
+import '../features/account/person_page.dart';
+import '../features/account/profile_link.dart';
 import '../features/anime/anime_details_page.dart';
 import '../features/downloads/download_queue.dart';
 import '../features/downloads/downloads_page.dart';
 import '../features/library/collections.dart';
 import '../features/schedule/schedule_page.dart';
+import '../features/lists/list_detail.dart';
+import '../features/lists/list_api.dart';
 import '../features/settings/account_settings_page.dart';
 import '../features/settings/logs_page.dart';
 import '../features/settings/player_settings_page.dart';
 import '../features/settings/settings_page.dart';
+import '../features/library/poster_statuses.dart';
 import 'app_shell.dart';
 import 'offline_mode.dart';
 import 'theme.dart';
@@ -120,7 +125,15 @@ class _AniParserState extends State<AniParser> {
         offline,
         child: Presence(
           presence,
-          child: DownloadScope(downloads, child: child!),
+          child: DownloadScope(
+            downloads,
+            child: ValueListenableBuilder(
+              valueListenable: libraryRevision,
+              child: child!,
+              builder: (_, revision, navigator) =>
+                  PosterStatuses(widget.core, child: navigator!),
+            ),
+          ),
         ),
       ),
     ),
@@ -140,6 +153,14 @@ class _AniParserState extends State<AniParser> {
         // Let arriving card data replace the skeleton during the transition.
         allowSnapshotting: animeId == null,
         builder: (_) {
+          final profileId = uri.queryParameters['id'];
+          if (uri.path == '/profile' &&
+              profileId != null &&
+              profileIdPattern.hasMatch(profileId))
+            return PersonPage(core, profileId);
+          final key = uri.queryParameters['key'];
+          if (uri.path == '/list' && key != null && listKey.hasMatch(key))
+            return ListDetail(core, key);
           if (uri.path == '/schedule')
             return OfflineGate(child: SchedulePage(core));
           if (uri.path == '/settings/account') {
@@ -172,9 +193,6 @@ class _AniParserState extends State<AniParser> {
                       '/account': 3,
                     }[uri.path] ??
                     0,
-                invite: uri.path == '/account'
-                    ? uri.queryParameters['invite']
-                    : null,
                 collection: uri.queryParameters['tab'] ?? 'history',
                 initialSearchFilters: {
                   if (uri.path == '/search' && genreId != null && genreId > 0)
@@ -208,8 +226,10 @@ class _NavigationJournal extends NavigatorObserver {
         _ => 'Настройки',
       },
       'search' => 'Поиск',
+      'list' => 'Подборка',
       'library' => 'Моё',
       'account' => 'Аккаунт',
+      'profile' => 'Профиль',
       _ => 'Главная',
     };
     appJournal.add('Экран · $screen');

@@ -76,7 +76,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Серия 1').hitTestable(), findsOneWidget);
   });
-  testWidgets('download shortcut and profile open the same screen', (t) async {
+  testWidgets('download shortcut and drawer open the same screen', (t) async {
     const channel = MethodChannel('aniparser/ipc');
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       channel,
@@ -95,7 +95,7 @@ void main() {
     expect(find.byType(DownloadsPage), findsOneWidget);
     await t.pageBack();
     await t.pumpAndSettle();
-    await t.tap(find.text('Аккаунт'));
+    await t.tap(find.byIcon(Icons.menu));
     await t.pumpAndSettle();
     await t.tap(find.text('Загрузки'));
     await t.pumpAndSettle();

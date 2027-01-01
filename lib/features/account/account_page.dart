@@ -3,10 +3,14 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../shared/widgets/quick_links.dart';
+import 'friend_status.dart';
+import 'person_page.dart';
 import '../../core/core_api.dart';
+import '../lists/lists_page.dart';
+import '../lists/list_api.dart';
 import '../../core/failure_message.dart';
 import 'profile_editor.dart';
+import 'profile_hearts.dart';
 import 'account_date.dart';
 import 'friends_page.dart';
 
@@ -15,12 +19,10 @@ class AccountPage extends StatefulWidget {
     this.core, {
     super.key,
     required this.active,
-    this.invite,
     required this.onProfile,
   });
   final CoreCall core;
   final bool active;
-  final String? invite;
   final VoidCallback onProfile;
   @override
   State<AccountPage> createState() => _AccountState();
@@ -30,7 +32,59 @@ class _AccountState extends State<AccountPage> {
   final email = TextEditingController(), password = TextEditingController();
   RecordData state = {};
   RecordData options = {};
+  int? hearts;
+  List<RecordData> friends = [];
+  bool loadingSocial = false;
   bool visible = false;
+
+  void updateAccount(RecordData snapshot) {
+    if (snapshot['signed_in'] != true ||
+        snapshot['status'] == 'expired' ||
+        snapshot['email'] != state['email']) {
+      hearts = null;
+      friends = [];
+    }
+    state = snapshot;
+  }
+
+  Future<void> refreshSocial() async {
+    if (!mounted ||
+        !widget.active ||
+        loadingSocial ||
+        state['signed_in'] != true ||
+        state['status'] == 'expired' ||
+        ModalRoute.of(context)?.isCurrent == false)
+      return;
+    final owner = state['email'];
+    loadingSocial = true;
+    try {
+      final result = await widget.core('friends', {'action': 'list'});
+      if (mounted &&
+          state['signed_in'] == true &&
+          state['email'] == owner &&
+          state['status'] != 'expired' &&
+          result is RecordData) {
+        final preview = orderedFriends(rows(result['people'] ?? []))
+            .take(5)
+            .toList();
+        setState(() {
+          hearts = result['hearts'] as int?;
+          friends = preview;
+        });
+      }
+    } catch (_) {
+      if (mounted && state['email'] == owner) {
+        setState(
+          () => friends = [
+            for (final p in friends) {...p, 'presence': null},
+          ],
+        );
+      }
+    } finally {
+      loadingSocial = false;
+    }
+  }
+
   Future<void> loadOptions() async {
     try {
       final data = await widget.core('getAuthProviders', {});
@@ -40,19 +94,21 @@ class _AccountState extends State<AccountPage> {
     }
   }
 
-  late String? pendingInvite = inviteCode(widget.invite ?? '');
+  Future<void> showPerson(String id) async {
+    await showListPage<void>(context, PersonPage(widget.core, id));
+    if (mounted) await refresh();
+  }
+
   Future<void> showFriends() async {
     if (state['profile']?['username'] == null) {
       await editProfile();
       if (!mounted || state['profile']?['username'] == null) return;
     }
-    final code = pendingInvite;
     await Navigator.push<void>(
       context,
-      MaterialPageRoute(builder: (_) => FriendsPage(widget.core, invite: code)),
+      MaterialPageRoute(builder: (_) => FriendsPage(widget.core)),
     );
     if (mounted) {
-      setState(() => pendingInvite = null);
       await refresh();
     }
   }
@@ -68,7 +124,7 @@ class _AccountState extends State<AccountPage> {
     if (mounted && result != null) {
       generation++;
       setState(() {
-        state = result;
+        updateAccount(result);
         message = null;
       });
     }
@@ -87,7 +143,10 @@ class _AccountState extends State<AccountPage> {
     super.initState();
     refresh();
     loadOptions();
-    timer = Timer.periodic(const Duration(seconds: 5), (_) => refresh());
+    timer = Timer.periodic(
+      const Duration(seconds: 5),
+      (t) => refresh(withSocial: t.tick % 6 == 0),
+    );
   }
 
   @override
@@ -99,14 +158,16 @@ class _AccountState extends State<AccountPage> {
     }
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh({bool withSocial = true}) async {
     if (!widget.active || busy || reading) return;
     reading = true;
     final g = generation;
     try {
       final snapshot = await widget.core('getAccount', {});
-      if (mounted && g == generation && snapshot is RecordData)
-        setState(() => state = snapshot);
+      if (mounted && g == generation && snapshot is RecordData) {
+        setState(() => updateAccount(snapshot));
+        if (withSocial) unawaited(refreshSocial());
+      }
     } catch (_) {
       if (mounted && g == generation)
         setState(() => message = 'Не удалось получить данные профиля');
@@ -169,7 +230,9 @@ class _AccountState extends State<AccountPage> {
       }
       final result = await widget.core(method, args);
       if (!mounted) return;
-      state = result as RecordData;
+      updateAccount(result as RecordData);
+      if (mounted && (method == 'syncNow' || hearts == null))
+        unawaited(refreshSocial());
       if (['login', 'register', 'finishOAuth'].contains(method)) {
         visible = false;
         password.clear();
@@ -431,17 +494,21 @@ class _AccountState extends State<AccountPage> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: theme.colorScheme.primary),
                     ),
-                  const SizedBox(height: 3),
-                  Text(
-                    signed
-                        ? state['email'] ?? ''
-                        : 'История и списки на этом устройстве',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                  if (signed && hearts != null) ...[
+                    const SizedBox(height: 4),
+                    ProfileHearts(hearts!),
+                  ],
+                  if (!signed) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      'История и списки на этом устройстве',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -453,61 +520,76 @@ class _AccountState extends State<AccountPage> {
               ),
             IconButton(
               tooltip: 'Настройки',
-              onPressed: () => Navigator.pushNamed(context, '/settings'),
+              onPressed: () async {
+                await Navigator.pushNamed(context, '/settings');
+                if (mounted) await refresh();
+              },
               icon: const Icon(Icons.settings_outlined),
             ),
           ],
         ),
+        if (profile['bio'] case final String bio
+            when signed && bio.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text(bio),
+        ],
         const SizedBox(height: 24),
-        if (signed || pendingInvite != null) ...[
+        if (signed) ...[
+          Card(
+            margin: EdgeInsets.zero,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: Icon(
+                    Icons.people_outline,
+                    color: theme.colorScheme.primary,
+                  ),
+                  title: const Text('Друзья'),
+                  subtitle: Text(
+                    (state['friend_requests'] ?? 0) > 0
+                        ? 'Входящие заявки · ${state['friend_requests']}'
+                        : 'Заявки и рекомендации',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: busy ? null : showFriends,
+                ),
+                if (friends.isNotEmpty) ...[
+                  const Divider(height: 1),
+                  for (final person in friends)
+                    FriendTile(
+                      person,
+                      compact: true,
+                      onTap: busy || person['profile_id'] == null
+                          ? null
+                          : () => showPerson(person['profile_id']),
+                      trailing: const Icon(Icons.chevron_right, size: 18),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (signed) ...[
           Card(
             margin: EdgeInsets.zero,
             child: ListTile(
-              leading: Icon(
-                Icons.people_outline,
-                color: theme.colorScheme.primary,
-              ),
-              title: Text(
-                pendingInvite != null ? 'Приглашение в друзья' : 'Друзья',
-              ),
-              subtitle: Text(
-                !signed
-                    ? 'Войдите, чтобы посмотреть приглашение.'
-                    : pendingInvite != null
-                    ? 'Посмотреть приглашение'
-                    : (state['friend_requests'] ?? 0) > 0
-                    ? 'Входящие заявки · ${state['friend_requests']}'
-                    : 'Заявки и рекомендации',
-              ),
-              trailing: signed ? const Icon(Icons.chevron_right) : null,
-              onTap: signed && !busy ? showFriends : null,
+              leading: const Icon(Icons.emoji_events_outlined),
+              title: const Text('Мои топы и списки'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                if (state['profile']?['username'] == null) await editProfile();
+                if (mounted && state['profile']?['username'] != null)
+                  showListPage<void>(
+                    context,
+                    ListsPage(widget.core, mine: true),
+                  );
+              },
             ),
           ),
           const SizedBox(height: 12),
         ],
         panel(context),
-        const SizedBox(height: 12),
-        const Card(margin: EdgeInsets.zero, child: QuickLinks()),
-        const SizedBox(height: 12),
-        Card(
-          margin: EdgeInsets.zero,
-          child: Column(
-            children: [
-              for (final (icon, label, tab) in [
-                (Icons.history, 'История просмотра', 'history'),
-                (Icons.favorite_border, 'Избранное', 'favorites'),
-                (Icons.bookmark_border, 'В планах', 'planned'),
-              ])
-                ListTile(
-                  leading: Icon(icon),
-                  title: Text(label),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () =>
-                      Navigator.pushNamed(context, '/library?tab=$tab'),
-                ),
-            ],
-          ),
-        ),
       ],
     );
   }

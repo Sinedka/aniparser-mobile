@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
+import '../lists/lists_page.dart';
+import '../lists/list_api.dart';
 import '../../core/failure_message.dart';
 import '../../shared/widgets/anime_summary_card.dart';
 import '../../shared/widgets/page_header.dart';
@@ -19,10 +21,9 @@ const profileSections = {
 };
 
 class PersonPage extends StatefulWidget {
-  const PersonPage(this.core, this.profileId, {super.key, this.invite});
+  const PersonPage(this.core, this.profileId, {super.key});
   final CoreCall core;
   final String profileId;
-  final String? invite;
 
   @override
   State<PersonPage> createState() => _PersonState();
@@ -33,7 +34,7 @@ class _PersonState extends State<PersonPage> {
   bool busy = false;
   String? error;
   Timer? timer;
-  late String? invite = widget.invite;
+  bool signedOut = false;
 
   @override
   void initState() {
@@ -63,12 +64,12 @@ class _PersonState extends State<PersonPage> {
         'action': action,
         'profile_id': widget.profileId,
         if (action == 'heart') 'liked': person!['liked'] != true,
-        if (action == 'request') 'code': invite,
         if (['remove', 'accept', 'decline', 'cancel'].contains(action))
           'relation': person!['relation'],
       }) as RecordData;
       if (!mounted) return;
       if (action == 'profile') {
+        signedOut = false;
         person = result;
       } else if (action == 'heart') {
         person = {
@@ -77,7 +78,6 @@ class _PersonState extends State<PersonPage> {
           'liked': result['liked'],
         };
       } else {
-        invite = null;
         person = null;
         person = await widget.core('friends', {
           'action': 'profile',
@@ -85,11 +85,13 @@ class _PersonState extends State<PersonPage> {
         }) as RecordData;
       }
     } catch (e) {
-      if (action == 'profile') person = null;
+      signedOut = e is CoreFailure && e.status == 401;
+      if (action == 'profile' || signedOut) person = null;
       error = switch (e is CoreFailure ? e.status : null) {
         404 => 'Профиль недоступен или заявка уже изменилась.',
         409 => 'Заявка уже отправлена или вы уже друзья.',
-        410 => 'Приглашение больше не действует.',
+        401 => 'Войдите в аккаунт, чтобы открыть профиль.',
+        410 => 'Профиль больше недоступен.',
         412 => 'Сначала заполните свой профиль.',
         422 => 'Достигнут лимит друзей и заявок.',
         _ => 'Не удалось обновить профиль. Проверьте подключение.',
@@ -147,9 +149,7 @@ class _PersonState extends State<PersonPage> {
       child: const Text('Отменить заявку'),
     ),
     _ => FilledButton.icon(
-      onPressed: busy
-          ? null
-          : () => run(invite == null ? 'request_profile' : 'request'),
+      onPressed: busy ? null : () => run('request_profile'),
       icon: const Icon(Icons.person_add_alt_1),
       label: const Text('Добавить в друзья'),
     ),
@@ -212,8 +212,15 @@ class _PersonState extends State<PersonPage> {
               if (error != null) ...[
                 Text(error!, textAlign: TextAlign.center),
                 TextButton(
-                  onPressed: busy ? null : run,
-                  child: const Text('Обновить'),
+                  onPressed: busy
+                      ? null
+                      : signedOut
+                      ? () async {
+                          await Navigator.pushNamed(context, '/account');
+                          if (mounted) await run();
+                        }
+                      : run,
+                  child: Text(signedOut ? 'Войти' : 'Обновить'),
                 ),
               ],
               if (p != null) ...[
@@ -233,6 +240,10 @@ class _PersonState extends State<PersonPage> {
                   textAlign: TextAlign.center,
                   style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
                 ),
+                if (p['bio'] case final String bio when bio.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(bio, textAlign: TextAlign.center),
+                ],
                 const SizedBox(height: 14),
                 Wrap(
                   spacing: 10,
@@ -240,11 +251,13 @@ class _PersonState extends State<PersonPage> {
                   alignment: WrapAlignment.center,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    relationship(p['state']),
+                    if (p['mine'] != true) relationship(p['state']),
                     Tooltip(
                       message: liked ? 'Убрать сердечко' : 'Поставить сердечко',
                       child: OutlinedButton.icon(
-                        onPressed: busy ? null : () => run('heart'),
+                        onPressed: busy || p['mine'] == true
+                            ? null
+                            : () => run('heart'),
                         icon: Icon(
                           liked
                               ? Icons.favorite_rounded
@@ -257,8 +270,28 @@ class _PersonState extends State<PersonPage> {
                   ],
                 ),
                 const SizedBox(height: 16),
-                if (p.containsKey('activity')) activity(p['activity']),
+                if (p.containsKey('activity'))
+                  activity(p['activity'])
+                else if (p['state'] == 'friend')
+                  const Card(
+                    child: ListTile(
+                      leading: Icon(Icons.lock_outline),
+                      title: Text('Статус скрыт'),
+                    ),
+                  ),
                 const SizedBox(height: 18),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.emoji_events_outlined),
+                    title: const Text('Топы и списки автора'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => showListPage<void>(
+                      context,
+                      ListsPage(widget.core, author: widget.profileId),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
                 Text('Списки аниме', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 8),
                 if (lists.isEmpty)

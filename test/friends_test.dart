@@ -1,26 +1,27 @@
+import 'package:aniparser_mobile/features/account/profile_link.dart';
 import 'package:aniparser_mobile/app/app.dart';
 import 'package:aniparser_mobile/app/theme.dart';
 import 'package:aniparser_mobile/features/account/friends_page.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-const code = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-const link = 'https://aniparser.site/invite/#$code';
+const code = '0123456789abcdef0123456789abcdef';
+const link = 'https://aniparser.site/profile/#$code';
 void main() {
-  test('Only accepts AniParser invitation URLs and full codes', () {
-    expect(inviteCode(link), code);
-    expect(inviteCode(' $code '), code);
+  test('Only accepts links to AniParser profiles', () {
+    expect(parseProfileLink(link), code);
+    expect(parseProfileLink(' $code '), isNull);
     for (final bad in [
-      'https://else.test/invite/#$code',
+      'https://else.test/profile/#$code',
       link + '0',
-      'https://aniparser.site.evil.test/invite/#$code',
+      'https://aniparser.site.evil.test/profile/#$code',
       'a',
     ]) {
-      expect(inviteCode(bad), isNull);
+      expect(parseProfileLink(bad), isNull);
     }
   });
   testWidgets(
-    'Invite link previews the sender without automatically applying',
+    'Profile link opens the person and requires a separate friend request',
     (t) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(320, 800);
@@ -41,10 +42,16 @@ void main() {
             if (method == 'getAuthProviders') return {'providers': []};
             if (method != 'friends') return <String, dynamic>{};
             switch (args['action']) {
-              case 'preview':
-                expect(args['code'], code);
-                return {'display_name': 'Саша', 'username': 'sasha'};
-              case 'request':
+              case 'profile':
+                expect(args['profile_id'], code);
+                return {
+                  'display_name': 'Саша',
+                  'username': 'sasha',
+                  'hearts': 0,
+                  'state': sent ? 'outgoing' : 'none',
+                };
+              case 'request_profile':
+                expect(args['profile_id'], code);
                 sent = true;
                 return <String, dynamic>{};
               default:
@@ -64,13 +71,11 @@ void main() {
           },
         ),
       );
-      await t.binding.handlePushRoute('app://aniparser/account?invite=$code');
-      await t.pumpAndSettle();
-      await t.tap(find.text('Приглашение в друзья'));
+      await t.binding.handlePushRoute('app://aniparser/profile?id=$code');
       await t.pumpAndSettle();
       expect(find.text('@sasha'), findsOneWidget);
       expect(sent, isFalse);
-      await t.tap(find.text('Отправить заявку'));
+      await t.tap(find.text('Добавить в друзья'));
       await t.pumpAndSettle();
       expect(sent, isTrue);
       expect(find.text('Отменить заявку'), findsOneWidget);
@@ -139,67 +144,36 @@ void main() {
   });
 
   testWidgets(
-    'Reusable invite survives reopening, rotates only on confirmation and can be revoked',
+    'Friends shares a stable profile link and opens a pasted profile',
     (t) async {
-      String? current;
-      int creates = 0;
-      Future<dynamic> core(String method, Map<String, dynamic> args) async {
-        switch (args['action']) {
-          case 'create_shared':
-            creates++;
-            current = creates == 1
-                ? link
-                : 'https://aniparser.site/invite/#ABCDEFGHIJKLMNOPQRSTUVWXYZ'
-                      .replaceFirst('ABC', 'XYZ');
-            return {'url': current, 'reusable': true};
-          case 'revoke':
-            current = null;
-            return <String, dynamic>{};
-          default:
-            expect(args['action'], 'list_shared');
-            return {
-              'people': [],
-              'suggestions': [],
-              'expires': 0,
-              if (current != null) ...{'reusable': true, 'url': current},
-            };
-        }
-      }
-
-      Future<void> tap(String label) async {
-        await t.ensureVisible(find.text(label));
-        await t.pumpAndSettle();
-        await t.tap(find.text(label));
-        await t.pumpAndSettle();
-      }
-
-      Future<void> open() async {
-        await t.pumpWidget(
-          MaterialApp(
-            home: FriendsPage(core, key: UniqueKey()),
-            theme: appTheme,
-          ),
-        );
-        await t.pumpAndSettle();
-      }
-
-      await open();
-      await tap('Создать ссылку');
-      expect(current, link);
-      await open();
-      expect(find.text('Поделиться ссылкой'), findsOneWidget);
-      expect(find.text('Скопировать'), findsOneWidget);
-      await tap('Заменить ссылку');
-      await tap('Отмена');
-      expect(creates, 1);
-      await tap('Заменить ссылку');
-      await tap('Заменить');
-      expect(creates, 2);
-      expect(current, isNot(link));
-      await tap('Отозвать ссылку');
-      await tap('Отозвать');
-      expect(find.text('Создать ссылку'), findsOneWidget);
-      expect(find.text('Скопировать'), findsNothing);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: appTheme,
+          home: FriendsPage((method, args) async {
+            if (args['action'] == 'profile')
+              return {
+                'username': 'sasha',
+                'display_name': 'Саша',
+                'mine': true,
+                'state': 'none',
+                'hearts': 2,
+              };
+            expect(args['action'], 'list');
+            return {'profile_id': code, 'people': [], 'suggestions': []};
+          }),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Поделиться профилем'), findsOneWidget);
+      expect(find.text('Создать ссылку'), findsNothing);
+      await t.tap(find.text('Открыть профиль по ссылке'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), link);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Посмотреть'));
+      await t.pumpAndSettle();
+      expect(find.text('@sasha'), findsOneWidget);
+      expect(find.text('Добавить в друзья'), findsNothing);
     },
   );
   testWidgets('Only a confirmed friend can be selected to receive an anime', (

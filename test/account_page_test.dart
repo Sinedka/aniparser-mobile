@@ -4,6 +4,53 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'Account shows received hearts, refreshes and clears them for guests',
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(320, 800));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      var count = 0;
+      var signed = true;
+      var loads = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AccountPage(
+              (method, args) async {
+                if (method == 'friends') {
+                  expect(args['action'], 'list');
+                  loads++;
+                  return {'hearts': count};
+                }
+                return {
+                  'signed_in': signed,
+                  'email': signed ? 'me@example.org' : '',
+                  'profile': {'username': 'viewer'},
+                };
+              },
+              active: true,
+              onProfile: () {},
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.byTooltip('Сердечки на вашем профиле'), findsOneWidget);
+      expect(find.text('0'), findsOneWidget);
+      count = 125;
+      await t.pump(const Duration(seconds: 30));
+      await t.pumpAndSettle();
+      expect(find.text('125'), findsOneWidget);
+      expect(loads, 2);
+      signed = false;
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      expect(find.byIcon(Icons.favorite_rounded), findsNothing);
+      expect(find.text('125'), findsNothing);
+      expect(t.takeException(), isNull);
+    },
+  );
+
   testWidgets('Account signs in, syncs, and hides technical device IDs', (
     t,
   ) async {
@@ -56,7 +103,7 @@ void main() {
     expect(find.textContaining('private-device-id'), findsNothing);
     await t.tap(find.text('Синхронизировать сейчас'));
     await t.pumpAndSettle();
-    expect(commands.last, 'syncNow');
+    expect(commands, contains('syncNow'));
     expect(find.text('Выйти из аккаунта'), findsNothing);
     expect(profiles, 1);
   });
@@ -82,12 +129,13 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Аккаунт'));
     await t.pumpAndSettle();
-    expect(find.text('test@example.com'), findsOneWidget);
+    expect(find.text('test@example.com'), findsNothing);
     expect(find.text('Выйти из аккаунта'), findsNothing);
     await t.tap(find.byTooltip('Настройки'));
     await t.pumpAndSettle();
     await t.tap(find.text('Аккаунт'));
     await t.pumpAndSettle();
+    expect(find.text('test@example.com'), findsOneWidget);
     await t.tap(find.text('Выйти из аккаунта'));
     await t.pumpAndSettle();
     expect(signed, isFalse);
@@ -100,6 +148,58 @@ void main() {
     expect(find.text('Локальный профиль'), findsOneWidget);
     expect(find.byTooltip('Настройки'), findsOneWidget);
   });
+
+  testWidgets(
+    'Account settings edit the profile without exposing email on the tab',
+    (t) async {
+      var profile = <String, dynamic>{
+        'display_name': 'Саша',
+        'username': 'alex',
+        'bio': 'Кино',
+      };
+      await t.pumpWidget(
+        AniParser(
+          core: (method, args) async {
+            if (method == 'updateProfile') profile = args['profile'];
+            if (method == 'getAccount' || method == 'updateProfile') {
+              return {
+                'signed_in': true,
+                'email': 'alex@example.org',
+                'profile': profile,
+              };
+            }
+            return [];
+          },
+        ),
+      );
+      await t.pumpAndSettle();
+      for (final target in [
+        find.text('Аккаунт'),
+        find.byTooltip('Настройки'),
+        find.text('Аккаунт'),
+      ]) {
+        await t.tap(target);
+        await t.pumpAndSettle();
+      }
+      expect(find.text('alex@example.org'), findsOneWidget);
+      await t.tap(find.text('Редактировать профиль'));
+      await t.pumpAndSettle();
+      expect(find.text('Выбрать фото'), findsOneWidget);
+      expect(find.text('Кино'), findsOneWidget);
+      await t.enterText(find.byType(TextFormField).first, 'Александр');
+      await t.ensureVisible(find.text('Сохранить'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Сохранить'));
+      await t.pumpAndSettle();
+      expect(find.text('Александр'), findsOneWidget);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(find.text('Александр'), findsOneWidget);
+      expect(find.text('alex@example.org'), findsNothing);
+    },
+  );
 
   testWidgets('Settings revoke only other sessions', (t) async {
     var revoked = false;

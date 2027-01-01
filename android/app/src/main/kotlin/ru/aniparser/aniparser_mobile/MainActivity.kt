@@ -35,6 +35,14 @@ class MainActivity : FlutterActivity() {
     private fun alertRoute(intent: Intent): String? {
         val uri = intent.data ?: return null
         if (uri.scheme != "app" || uri.host != "aniparser") return null
+        if (uri.path == "/profile") {
+            val id = uri.getQueryParameter("id") ?: return null
+            return if (Regex("[a-f0-9]{32}").matches(id)) "/profile?id=$id" else null
+        }
+        if (uri.path == "/list") {
+            val key = uri.getQueryParameter("key") ?: return null
+            return if (Regex("[A-Z2-7]{26}([.][A-Z2-7]{26})?").matches(key)) "/list?key=$key" else null
+        }
         return uri.path?.takeIf { it == "/notifications" || it.matches(Regex("/anime/[0-9]+")) }
     }
 
@@ -240,9 +248,12 @@ class MainActivity : FlutterActivity() {
                 settings.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
                 runCatching { startActivity(settings) }.fold({ result.success(null) },
                     { result.error("settings", null, null) })
-            } else if (call.method == "shareFriendLink") {
+            } else if (call.method == "shareProfileLink" || call.method == "shareListLink") {
                 val url = call.arguments as? String
-                if (url == null || !Regex("https://aniparser[.]site/invite/#[A-Z2-7]{26}").matches(url)) {
+                val list = call.method == "shareListLink"
+                val pattern = if (list) "https://sync[.]aniparser[.]site/list/#[A-Z2-7]{26}([.][A-Z2-7]{26})?"
+                    else "https://aniparser[.]site/profile/#[a-f0-9]{32}"
+                if (url == null || !Regex(pattern).matches(url)) {
                     return@setMethodCallHandler result.error("link", null, null)
                 }
                 try {
@@ -250,7 +261,7 @@ class MainActivity : FlutterActivity() {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, url)
                     }
-                    startActivity(Intent.createChooser(share, "Пригласить в друзья"))
+                    startActivity(Intent.createChooser(share, if (list) "Поделиться подборкой" else "Поделиться профилем"))
                     result.success(null)
                 } catch (_: RuntimeException) {
                     result.error("share", null, null)

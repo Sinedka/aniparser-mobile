@@ -89,7 +89,7 @@ void main() {
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
     expect(offset(), saved);
-    await t.tap(find.text('Все').last);
+    await t.tap(find.text('Все').at(1));
     await t.pumpAndSettle();
     expect(find.text('Расписание'), findsOneWidget);
     await t.pageBack();
@@ -97,7 +97,18 @@ void main() {
     await t.tap(find.text('Аккаунт'));
     await t.pumpAndSettle();
     expect(find.text('Локальный профиль'), findsOneWidget);
-    expect(find.text('История просмотра'), findsOneWidget);
+    for (final label in [
+      'История просмотра',
+      'Избранное',
+      'В планах',
+      'Настройки',
+      'Офлайн-режим',
+    ]) {
+      expect(find.text(label), findsNothing);
+    }
+    expect(find.byTooltip('Настройки'), findsOneWidget);
+    expect(find.text('Загрузки'), findsNothing);
+    expect(find.text('Расписание'), findsNothing);
     await t.tap(find.text('Главная'));
     await t.pumpAndSettle();
     await t.tap(find.byIcon(Icons.menu));

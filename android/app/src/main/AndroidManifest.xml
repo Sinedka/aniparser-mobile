@@ -52,6 +52,8 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="app" android:host="aniparser" android:path="/library" />
                 <data android:scheme="app" android:host="aniparser" android:path="/account" />
+                <data android:scheme="app" android:host="aniparser" android:path="/list" />
+                <data android:scheme="app" android:host="aniparser" android:path="/profile" />
             </intent-filter>
         </activity>
         <activity android:name=".OAuthCallback" android:exported="true"

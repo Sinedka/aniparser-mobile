@@ -1,17 +1,17 @@
-body{font-size:15px}
+body{font-size:15px;min-height:100dvh;background:radial-gradient(ellipse at 50% 15%,#113523,transparent 58%),var(--ink)}
 header,main{max-width:1180px;width:92%;margin:auto}
 header,.line,.filters,.actions,.event,.device{display:flex;align-items:center;justify-content:space-between;gap:12px}
 header{height:80px;border-bottom:1px solid var(--line)}
 main{padding:34px 0}
 #gate{min-height:70vh;display:grid;place-items:center}
-#signin,.box,dialog,#stats div{border-radius:20px;background:#141414;border:1px solid var(--line)}
-#signin{width:min(420px,100%);overflow:hidden}
+#signin,.box,dialog,#stats div{border-radius:20px;background:var(--surface);border:1px solid var(--line)}
+#signin{width:min(420px,100%);overflow:hidden;box-shadow:0 24px 80px #0005;background:linear-gradient(145deg,#103323,var(--surface))}
 .inside,.box,dialog{padding:26px}
 h1{font-size:32px}h2{font-size:24px}h3{margin:24px 0 12px}
 p,small,#service,#found,#page{color:var(--muted)}
 p{margin-top:8px;overflow-wrap:anywhere}
 label{display:block;margin:18px 0 8px}
-input:not([type=checkbox]),select{background:#202020;border:1px solid #363636;padding:13px;border-radius:12px;min-width:0}
+input:not([type=checkbox]),select{background:var(--field);border:1px solid #325941;padding:13px;border-radius:12px;min-width:0}
 input:not([type=checkbox]){width:100%}
 label input{margin-top:6px}
 input[type=checkbox]{accent-color:var(--green)}
@@ -24,8 +24,8 @@ form button{width:100%;margin-top:12px;padding:13px}
 #service{font-size:14px}
 .box{margin:24px 0}
 .filters{margin:20px 0}
-.user{background:none;color:#eee;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 120px 24px;text-align:left;width:100%;border:0;border-top:1px solid var(--line);border-radius:0;padding:16px 6px;gap:12px}
-.user:hover{background:#1b1b1b}
+.user{background:none;color:#eaf7ed;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 120px 24px;text-align:left;width:100%;border:0;border-top:1px solid var(--line);border-radius:0;padding:16px 6px;gap:12px}
+.user:hover{background:var(--hover)}
 .user span,.event span,strong,small{overflow-wrap:anywhere}
 small{display:block;font-weight:500;font-size:13px}
 .user span:last-child{font-size:25px;color:var(--muted)}

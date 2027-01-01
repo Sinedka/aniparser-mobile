@@ -19,6 +19,7 @@ void main() {
       bool liked = false;
       const person = {
         'username': 'alex',
+        'bio': 'Люблю комедии',
         'display_name': 'Саша',
         'profile_id': 'public',
         'relation': 'r',
@@ -31,7 +32,7 @@ void main() {
             'save_data': {'episode': '7', 'time': 30},
           };
         switch (args['action']) {
-          case 'list_shared':
+          case 'list':
             return {
               'people': [
                 <String, dynamic>{...person, 'state': state},
@@ -84,6 +85,7 @@ void main() {
       }
 
       await tap(find.text('Саша'));
+      expect(find.text('Люблю комедии'), findsOneWidget);
       expect(find.text('Избранное'), findsNothing);
       await tap(find.byTooltip('Поставить сердечко'));
       expect(liked, true);

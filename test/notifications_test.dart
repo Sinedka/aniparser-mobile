@@ -132,7 +132,7 @@ void main() {
       MaterialApp(
         theme: appTheme,
         home: NotificationsPage((method, args) async {
-          if (args['action'] == 'list_shared')
+          if (args['action'] == 'list')
             return {
               'people': [
                 {...item, 'state': 'incoming'},

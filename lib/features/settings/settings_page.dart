@@ -23,7 +23,7 @@ class SettingsPage extends StatelessWidget {
                     leading: const Icon(Icons.person_outline),
                     title: const Text('Аккаунт'),
                     subtitle: const Text(
-                      'Устройства, выход и удаление аккаунта',
+                      'Профиль, почта, приватность и устройства',
                     ),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () =>

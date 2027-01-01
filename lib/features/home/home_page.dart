@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
+import '../lists/lists_page.dart';
 import '../../shared/widgets/quick_links.dart';
 import '../account/notifications_page.dart';
 import 'poster_shelf.dart';
@@ -39,6 +40,7 @@ class HomePage extends StatelessWidget {
               history: true,
             ),
             PosterShelf('Онгоинги', '/schedule', core),
+            ListsPage(core, shelf: true),
           ],
         ),
       ),
