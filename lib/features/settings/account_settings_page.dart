@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/core_api.dart';
+import '../../core/failure_message.dart';
+import '../account/auth_captcha.dart';
 import '../../shared/widgets/page_header.dart';
 import '../account/account_date.dart';
 import '../account/delete_account.dart';
@@ -18,6 +21,7 @@ class AccountSettingsPage extends StatefulWidget {
 
 class _AccountSettingsState extends State<AccountSettingsPage> {
   RecordData? account;
+  RecordData identity = {};
   bool busy = false;
   String? message;
 
@@ -36,7 +40,18 @@ class _AccountSettingsState extends State<AccountSettingsPage> {
       final result = device == null
           ? await widget.core('getAccount', {})
           : await widget.core('revokeDevice', {'device': device});
-      if (mounted) account = result as RecordData;
+      if (!mounted) return;
+      account = result as RecordData;
+      if (account?['signed_in'] == true && account?['status'] != 'expired') {
+        try {
+          final options = await widget.core('getIdentityStatus', {});
+          if (mounted && options is RecordData) identity = options;
+        } catch (_) {
+          // Older or offline servers still allow account settings.
+        }
+      } else {
+        identity = {};
+      }
     } catch (_) {
       message = device == null
           ? 'Не удалось загрузить данные аккаунта.'
@@ -64,6 +79,94 @@ class _AccountSettingsState extends State<AccountSettingsPage> {
     }
   }
 
+  Future<void> changeIdentity({required bool emailChange}) async {
+    if (busy || account?['status'] == 'expired') return;
+    final proof = await showDialog<RecordData>(
+      context: context,
+      builder: (_) => _IdentityProofDialog(emailChange: emailChange),
+    );
+    if (!mounted || proof == null) return;
+    setState(() {
+      busy = true;
+      message = null;
+    });
+    try {
+      if (emailChange) {
+        final result = await authCall(widget.core, 'requestEmailChange', proof);
+        if (result is! RecordData || result['requested'] != true) {
+          throw const CoreFailure('Unconfirmed', 502);
+        }
+        if (mounted) {
+          message = 'Если новый адрес доступен, на него придёт письмо. После подтверждения войдите заново. Библиотека останется.';
+        }
+      } else {
+        final start = await widget.core('beginGoogleLink', {});
+        if (!mounted) return;
+        final code = await const MethodChannel('aniparser/ipc')
+            .invokeMapMethod<String, String>('openOAuth', start['url'])
+            .timeout(const Duration(minutes: 5));
+        if (!mounted) return;
+        if (code == null) {
+          message = 'Привязка отменена.';
+          return;
+        }
+        final result = await widget.core('finishGoogleLink', {
+          ...code,
+          ...proof,
+        });
+        if (result is! RecordData || result['google_linked'] != true) {
+          throw const CoreFailure('Unconfirmed', 502);
+        }
+        if (mounted) {
+          identity = result;
+          message = 'Google привязан. Можно входить обоими способами.';
+        }
+      }
+    } catch (error) {
+      if (!mounted) return;
+      message = switch (error is CoreFailure ? error.status : null) {
+        400 || 403 =>
+          emailChange
+              ? 'Проверьте новый адрес и текущий пароль AniParser.'
+              : 'Проверьте пароль AniParser и Google-аккаунт.',
+        409 => 'Этот Google-аккаунт уже используется или привязан к другому профилю.',
+        401 => 'Сессия истекла. Войдите заново.',
+        428 => 'Не удалось пройти проверку. Повторите позже.',
+        429 => 'Слишком много попыток. Попробуйте позже.',
+        499 => 'Проверка отменена.',
+        _ => 'Не удалось выполнить действие. Проверьте подключение.',
+      };
+    } finally {
+      proof.clear();
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> resetIdentityPassword() async {
+    final address = account?['email'];
+    if (busy || address is! String || address.isEmpty) return;
+    setState(() {
+      busy = true;
+      message = null;
+    });
+    try {
+      await authCall(widget.core, 'requestPasswordReset', {'email': address});
+      if (mounted) {
+        message = 'Проверьте почту. После смены пароля нужно войти заново.';
+      }
+    } catch (error) {
+      if (mounted) {
+        message = switch (error is CoreFailure ? error.status : null) {
+          429 => 'Слишком много попыток. Попробуйте позже.',
+          499 => 'Проверка отменена.',
+          _ => 'Не удалось отправить письмо. Повторите позже.',
+        };
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> logout() async {
     setState(() {
       busy = true;
@@ -73,6 +176,7 @@ class _AccountSettingsState extends State<AccountSettingsPage> {
       final result = await widget.core('logout', {}) as RecordData;
       if (!mounted) return;
       account = result;
+      identity = {};
       message = result['revocation_confirmed'] == false
           ? 'Вы вышли на этом устройстве. Сервер не подтвердил завершение сеанса. '
                 'Откройте настройки аккаунта на другом устройстве и завершите этот сеанс.'
@@ -186,6 +290,57 @@ class _AccountSettingsState extends State<AccountSettingsPage> {
                         ),
                 ),
               ),
+              if (identity['email_change_available'] == true ||
+                  identity['google_available'] == true) ...[
+                const SizedBox(height: 12),
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      if (identity['email_change_available'] == true) ...[
+                        ListTile(
+                          leading: const Icon(Icons.alternate_email),
+                          title: const Text('Сменить электронную почту'),
+                          subtitle: const Text('Подтверждение нового адреса'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: busy || account?['status'] == 'expired'
+                              ? null
+                              : () => changeIdentity(emailChange: true),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.password),
+                          title: const Text('Задать или восстановить пароль'),
+                          subtitle: const Text('Письмо на текущую почту'),
+                          onTap: busy || account?['status'] == 'expired'
+                              ? null
+                              : resetIdentityPassword,
+                        ),
+                      ],
+                      if (identity['google_available'] == true)
+                        ListTile(
+                          leading: const Icon(Icons.link_outlined),
+                          title: Text(
+                            identity['google_linked'] == true
+                                ? 'Google привязан'
+                                : 'Привязать Google',
+                          ),
+                          subtitle: const Text('Вход в тот же профиль'),
+                          trailing: Icon(
+                            identity['google_linked'] == true
+                                ? Icons.check_circle_outline
+                                : Icons.chevron_right,
+                          ),
+                          onTap:
+                              busy ||
+                                  identity['google_linked'] == true ||
+                                  account?['status'] == 'expired'
+                              ? null
+                              : () => changeIdentity(emailChange: false),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 20),
               Text('Устройства', style: theme.textTheme.titleMedium),
               const SizedBox(height: 8),
@@ -232,6 +387,86 @@ class _AccountSettingsState extends State<AccountSettingsPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _IdentityProofDialog extends StatefulWidget {
+  const _IdentityProofDialog({required this.emailChange});
+  final bool emailChange;
+
+  @override
+  State<_IdentityProofDialog> createState() => _IdentityProofDialogState();
+}
+
+class _IdentityProofDialogState extends State<_IdentityProofDialog> {
+  final address = TextEditingController(), password = TextEditingController();
+
+  @override
+  void dispose() {
+    address.dispose();
+    password.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canSubmit =
+        password.text.length >= 8 &&
+        (!widget.emailChange || address.text.trim().contains('@'));
+    return AlertDialog(
+      scrollable: true,
+      title: Text(
+        widget.emailChange ? 'Сменить электронную почту' : 'Привязать Google',
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            widget.emailChange
+                ? 'На новый адрес придёт письмо. Для подтверждения потребуется текущий пароль; все устройства выйдут из аккаунта.'
+                : 'Подтвердите текущий пароль, затем выберите Google-аккаунт в браузере. Ваши данные не изменятся.',
+          ),
+          const SizedBox(height: 12),
+          if (widget.emailChange)
+            TextField(
+              controller: address,
+              keyboardType: TextInputType.emailAddress,
+              autocorrect: false,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(labelText: 'Новая почта'),
+            ),
+          TextField(
+            controller: password,
+            obscureText: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Текущий пароль AniParser',
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Входили только через Google? Сначала задайте пароль через восстановление.',
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: canSubmit
+              ? () => Navigator.pop(context, <String, dynamic>{
+                  'password': password.text,
+                  if (widget.emailChange) 'newEmail': address.text.trim(),
+                })
+              : null,
+          child: Text(widget.emailChange ? 'Отправить письмо' : 'Продолжить'),
+        ),
+      ],
     );
   }
 }

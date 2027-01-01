@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'friend_status.dart';
+import 'auth_captcha.dart';
 import 'person_page.dart';
 import '../../core/core_api.dart';
 import '../lists/lists_page.dart';
@@ -251,7 +252,7 @@ class _AccountState extends State<AccountPage> with WidgetsBindingObserver {
         method = 'finishOAuth';
         args = {...code, 'merge': merge};
       }
-      final result = await widget.core(method, args);
+      final result = await authCall(widget.core, method, args);
       if (!mounted) return;
       if (method == 'register' &&
           (result as RecordData)['verification_pending'] == true) {
@@ -285,6 +286,9 @@ class _AccountState extends State<AccountPage> with WidgetsBindingObserver {
       if (!mounted) return;
       message = switch (e is CoreFailure ? e.status : null) {
         429 => 'Слишком много попыток. Попробуйте чуть позже.',
+        428 => 'Не удалось пройти проверку. Повторите попытку позже.',
+        499 => 'Проверка отменена.',
+        409 when method == 'finishOAuth' => 'Войдите в существующий аккаунт, затем привяжите Google в настройках аккаунта.',
         501 when method == 'register' => 'Регистрация по почте пока недоступна. Войдите через Google или GitHub.',
         403
             when method == 'login' &&

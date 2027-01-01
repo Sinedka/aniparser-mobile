@@ -259,6 +259,10 @@ class IpcClient {
       case 'getAuthProviders':
       case 'beginOAuth':
       case 'finishOAuth':
+      case 'getIdentityStatus':
+      case 'requestEmailChange':
+      case 'beginGoogleLink':
+      case 'finishGoogleLink':
       case 'updateProfile':
       case 'register':
       case 'login':

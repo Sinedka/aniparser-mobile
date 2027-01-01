@@ -90,6 +90,7 @@ class MainActivity : FlutterActivity() {
 
     private var avatarResult: MethodChannel.Result? = null
     private var oauthResult: MethodChannel.Result? = null
+    private var authCaptcha: AuthCaptcha? = null
     internal fun finishOAuth(uri: android.net.Uri): Boolean {
         val result = oauthResult ?: return false
         oauthResult = null
@@ -277,6 +278,9 @@ class MainActivity : FlutterActivity() {
                     avatarResult = null
                     result.error("picker", null, null)
                 }
+            } else if (call.method == "solveCaptcha") {
+                val captcha = authCaptcha ?: AuthCaptcha(this).also { authCaptcha = it }
+                captcha.show(result)
             } else if (call.method == "openOAuth") {
                 val url = android.net.Uri.parse(call.arguments as String)
                 if (url.scheme != "https" || url.host !in setOf("accounts.google.com", "github.com")) {
@@ -427,6 +431,8 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         if (OAuthCallback.owner.get() === this) OAuthCallback.owner.clear()
         oauthResult = null
+        authCaptcha?.close()
+        authCaptcha = null
         offlineMode?.close()
         offlineMode = null
         videoExport?.close()
