@@ -40,3 +40,5 @@ h1{font-size:clamp(41px,11vw,62px)}
 article{padding:21px}.links{font-size:14px;gap:16px}.heading{gap:12px}.icon{width:44px;height:46px;border-radius:12px}.icon svg{width:24px}
 h3{font-size:clamp(18px,5vw,25px)}article p,#core p{font-size:15px}#core{padding:34px 0;gap:20px}footer{font-size:12px;gap:6px}
 }
+
+.footer-links{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px 20px}

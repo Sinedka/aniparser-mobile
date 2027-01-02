@@ -14,6 +14,12 @@ Android-приложение на Flutter для поиска и просмот�
 
 Правила нумерации релизов и отладочных сборок описаны в [VERSIONING.md](VERSIONING.md).
 
+## Релиз 1.0.0 и совместимость
+
+- [Описание выпуска 1.0.0](docs/RELEASE_1.0.0.md).
+- [Политика конфиденциальности](docs/PRIVACY_POLICY_RU.md) ([страница сайта](https://aniparser.site/privacy/)).
+- [Стабильный контракт API 1.0](third_party/aniparser_core/docs/contract/README.md): действующие HTTP sync v2 и IPC v5, правила совместимости и регрессионные проверки.
+
 ## Запуск на Android
 
 Для сборки нужен Linux x86_64 с Nix и включёнными flakes. Приложение поддерживает Android 9 (API 28) и новее, а также архитектуры arm64 и x86_64.
