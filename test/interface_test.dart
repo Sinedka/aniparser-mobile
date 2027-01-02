@@ -119,10 +119,7 @@ void main() {
     final list = find.byType(ListView);
     await t.drag(list, const Offset(0, -2000));
     await t.pumpAndSettle();
-    final field = find.widgetWithText(
-      TextField,
-      'Год выхода до (включительно)',
-    );
+    final field = find.byKey(const ValueKey('catalog-year-limit'));
     await t.enterText(field, '2025');
     t.view.viewInsets = const FakeViewPadding(bottom: 230);
     await t.pumpAndSettle();

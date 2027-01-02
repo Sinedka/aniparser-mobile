@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
 
+import '../../shared/widgets/adaptive_form_dialog.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
@@ -92,26 +94,27 @@ class _EditorState extends State<ListEditor> {
     var text = items[i]['note'] as String? ?? '';
     final result = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          items[i]['title'],
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        content: SingleChildScrollView(
-          child: TextFormField(
-            initialValue: text,
-            autofocus: true,
-            minLines: 2,
-            maxLines: 5,
-            maxLength: 500,
-            onChanged: (v) => text = v,
-            decoration: const InputDecoration(
-              labelText: 'Описание в списке',
-              helperText: 'Оставьте поле пустым, чтобы показать описание аниме из каталога.',
-              helperMaxLines: 4,
+      builder: (ctx) => AdaptiveFormDialog(
+        title: 'Описание в подборке',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(items[i]['title'] as String),
+            const SizedBox(height: 12),
+            LabeledFormField(
+              label: 'Описание в списке',
+              help: 'Оставьте поле пустым, чтобы показать описание аниме из каталога.',
+              child: TextFormField(
+                initialValue: text,
+                autofocus: true,
+                minLines: 2,
+                maxLines: 5,
+                maxLength: 500,
+                onChanged: (v) => text = v,
+              ),
             ),
-          ),
+          ],
         ),
         actions: [
           TextButton(
@@ -180,16 +183,17 @@ class _EditorState extends State<ListEditor> {
                 maxLines: 5,
                 decoration: const InputDecoration(labelText: 'Описание'),
               ),
-              DropdownButtonFormField<String>(
-                initialValue: audience,
-                decoration: const InputDecoration(
-                  labelText: 'Кто может смотреть',
+              LabeledFormField(
+                label: 'Кто может смотреть',
+                child: DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  initialValue: audience,
+                  items: [
+                    for (final e in audiences.entries)
+                      DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  ],
+                  onChanged: (v) => setState(() => audience = v!),
                 ),
-                items: [
-                  for (final e in audiences.entries)
-                    DropdownMenuItem(value: e.key, child: Text(e.value)),
-                ],
-                onChanged: (v) => setState(() => audience = v!),
               ),
               const SizedBox(height: 16),
               OutlinedButton.icon(

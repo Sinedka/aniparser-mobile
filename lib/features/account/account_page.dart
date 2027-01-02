@@ -536,8 +536,6 @@ class _AccountState extends State<AccountPage> with WidgetsBindingObserver {
                     signed
                         ? profile['display_name'] ?? 'Мой профиль'
                         : 'Локальный профиль',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -557,8 +555,6 @@ class _AccountState extends State<AccountPage> with WidgetsBindingObserver {
                     const SizedBox(height: 3),
                     Text(
                       'История и списки на этом устройстве',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),

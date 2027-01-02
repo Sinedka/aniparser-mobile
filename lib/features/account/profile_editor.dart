@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../shared/widgets/adaptive_form_dialog.dart';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -122,55 +124,54 @@ class _ProfileEditorState extends State<ProfileEditor> {
               ],
             ),
             const SizedBox(height: 18),
-            TextFormField(
-              controller: name,
-              enabled: !busy,
-              maxLength: 48,
-              textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(
-                labelText: 'Отображаемое имя',
-                hintText: 'Как вас называть?',
+            LabeledFormField(
+              label: 'Отображаемое имя',
+              child: TextFormField(
+                controller: name,
+                enabled: !busy,
+                maxLength: 48,
+                textCapitalization: TextCapitalization.words,
+                validator: (v) =>
+                    v == null || v.trim().isEmpty ? 'Введите имя' : null,
               ),
-              validator: (v) =>
-                  v == null || v.trim().isEmpty ? 'Введите имя' : null,
             ),
             const SizedBox(height: 10),
-            TextFormField(
-              controller: handle,
-              enabled: !busy,
-              maxLength: 24,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: const InputDecoration(
-                labelText: 'Имя пользователя',
-                prefixText: '@',
-                helperText: 'От 3 до 24 символов · a–z, 0–9 и _',
-                helperMaxLines: 2,
-                errorMaxLines: 2,
+            LabeledFormField(
+              label: 'Имя пользователя',
+              help: 'От 3 до 24 символов · a–z, 0–9 и _',
+              child: TextFormField(
+                controller: handle,
+                enabled: !busy,
+                maxLength: 24,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const InputDecoration(
+                  prefixText: '@',
+                  errorMaxLines: 5,
+                ),
+                validator: (v) =>
+                    RegExp(r'^[a-zA-Z0-9_]{3,24}$').hasMatch(v?.trim() ?? '')
+                    ? null
+                    : 'Используйте латинские буквы, цифры и _',
               ),
-              validator: (v) =>
-                  RegExp(r'^[a-zA-Z0-9_]{3,24}$').hasMatch(v?.trim() ?? '')
-                  ? null
-                  : 'Используйте латинские буквы, цифры и _',
             ),
             const SizedBox(height: 10),
-            TextFormField(
-              controller: bio,
-              enabled: !busy,
-              minLines: 2,
-              maxLines: 5,
-              maxLength: 300,
-              keyboardType: TextInputType.multiline,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'О себе',
-                helperText: 'Видно всем, кто открывает профиль',
-                helperMaxLines: 3,
-                errorMaxLines: 2,
+            LabeledFormField(
+              label: 'О себе',
+              help: 'Видно всем, кто открывает профиль',
+              child: TextFormField(
+                controller: bio,
+                enabled: !busy,
+                minLines: 2,
+                maxLines: 5,
+                maxLength: 300,
+                keyboardType: TextInputType.multiline,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(errorMaxLines: 5),
+                validator: (v) => (v?.trim().runes.length ?? 0) > 300
+                    ? 'Сократите описание до 300 символов'
+                    : null,
               ),
-              validator: (v) => (v?.trim().runes.length ?? 0) > 300
-                  ? 'Сократите описание до 300 символов'
-                  : null,
             ),
             if (error != null)
               Padding(

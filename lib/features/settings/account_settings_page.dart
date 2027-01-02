@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../shared/widgets/adaptive_form_dialog.dart';
+
 import '../../core/core_api.dart';
 import '../../core/failure_message.dart';
 import '../account/auth_captcha.dart';
@@ -414,13 +416,13 @@ class _IdentityProofDialogState extends State<_IdentityProofDialog> {
     final canSubmit =
         password.text.length >= 8 &&
         (!widget.emailChange || address.text.trim().contains('@'));
-    return AlertDialog(
-      scrollable: true,
-      title: Text(
-        widget.emailChange ? 'Сменить электронную почту' : 'Привязать Google',
-      ),
+    return AdaptiveFormDialog(
+      title: widget.emailChange
+          ? 'Сменить электронную почту'
+          : 'Привязать Google',
       content: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             widget.emailChange
@@ -428,22 +430,27 @@ class _IdentityProofDialogState extends State<_IdentityProofDialog> {
                 : 'Подтвердите текущий пароль, затем выберите Google-аккаунт в браузере. Ваши данные не изменятся.',
           ),
           const SizedBox(height: 12),
-          if (widget.emailChange)
-            TextField(
-              controller: address,
-              keyboardType: TextInputType.emailAddress,
-              autocorrect: false,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(labelText: 'Новая почта'),
+          if (widget.emailChange) ...[
+            LabeledFormField(
+              label: 'Новая почта',
+              child: TextField(
+                controller: address,
+                keyboardType: TextInputType.emailAddress,
+                autocorrect: false,
+                textInputAction: TextInputAction.next,
+                onChanged: (_) => setState(() {}),
+              ),
             ),
-          TextField(
-            controller: password,
-            obscureText: true,
-            autocorrect: false,
-            enableSuggestions: false,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              labelText: 'Текущий пароль AniParser',
+            const SizedBox(height: 12),
+          ],
+          LabeledFormField(
+            label: 'Текущий пароль AniParser',
+            child: TextField(
+              controller: password,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              onChanged: (_) => setState(() {}),
             ),
           ),
           const SizedBox(height: 12),

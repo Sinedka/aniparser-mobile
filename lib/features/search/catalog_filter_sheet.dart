@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/widgets/adaptive_form_dialog.dart';
+
 import '../../core/core_api.dart';
 import '../../core/failure_message.dart';
 import '../library/collections.dart';
@@ -202,16 +204,19 @@ class _CatalogFilterSheetState extends State<CatalogFilterSheet> {
                           draft['max_rating'] = range.end.round();
                       }),
                     ),
-                    TextField(
-                      controller: year,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Год выхода до (включительно)',
-                        border: OutlineInputBorder(),
+                    LabeledFormField(
+                      label: 'Год выхода до (включительно)',
+                      child: TextField(
+                        key: const ValueKey('catalog-year-limit'),
+                        controller: year,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (_) {
+                          if (invalidYear) setState(() => invalidYear = false);
+                        },
                       ),
-                      onChanged: (_) {
-                        if (invalidYear) setState(() => invalidYear = false);
-                      },
                     ),
                   ],
                 ),

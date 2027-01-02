@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/widgets/adaptive_form_dialog.dart';
+
 import '../../core/core_api.dart';
 import 'list_api.dart';
 import 'list_author.dart';
@@ -140,20 +142,23 @@ class _ListsState extends State<ListsPage> {
     final value = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) => AlertDialog(
-          title: const Text('Открыть по ссылке'),
-          content: TextField(
-            autofocus: true,
-            decoration: const InputDecoration(
-              hintText: 'Вставьте ссылку на подборку',
+        builder: (ctx, update) => AdaptiveFormDialog(
+          title: 'Открыть по ссылке',
+          content: LabeledFormField(
+            label: 'Ссылка на подборку',
+            child: TextField(
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              enableSuggestions: false,
+              onChanged: (v) {
+                final text = v.trim();
+                final key = text.startsWith(listBase)
+                    ? text.substring(listBase.length)
+                    : text;
+                update(() => parsed = listKey.hasMatch(key) ? key : null);
+              },
             ),
-            onChanged: (v) {
-              final text = v.trim();
-              final key = text.startsWith(listBase)
-                  ? text.substring(listBase.length)
-                  : text;
-              update(() => parsed = listKey.hasMatch(key) ? key : null);
-            },
           ),
           actions: [
             TextButton(

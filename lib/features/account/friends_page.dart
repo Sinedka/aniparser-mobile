@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../shared/widgets/adaptive_form_dialog.dart';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -214,15 +216,17 @@ class _FriendsState extends State<FriendsPage> {
     final code = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) => AlertDialog(
-          scrollable: true,
-          title: const Text('Ввести ссылку'),
-          content: TextField(
-            autofocus: true,
-            autocorrect: false,
-            enableSuggestions: false,
-            onChanged: (v) => update(() => parsed = parseProfileLink(v)),
-            decoration: const InputDecoration(labelText: 'Ссылка на профиль'),
+        builder: (ctx, update) => AdaptiveFormDialog(
+          title: 'Ввести ссылку',
+          content: LabeledFormField(
+            label: 'Ссылка на профиль',
+            child: TextField(
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              enableSuggestions: false,
+              onChanged: (v) => update(() => parsed = parseProfileLink(v)),
+            ),
           ),
           actions: [
             TextButton(

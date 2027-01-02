@@ -273,7 +273,11 @@ void main() {
       expect(find.text('Выбрать фото'), findsOneWidget);
       expect(find.text('Кино'), findsOneWidget);
       await t.enterText(find.byType(TextFormField).first, 'Александр');
-      await t.ensureVisible(find.text('Сохранить'));
+      await t.scrollUntilVisible(
+        find.text('Сохранить'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await t.pumpAndSettle();
       await t.tap(find.text('Сохранить'));
       await t.pumpAndSettle();
