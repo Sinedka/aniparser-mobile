@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -109,6 +110,7 @@ class MainActivity : FlutterActivity() {
     private var pipChannel: MethodChannel? = null
     private var playerScreenChannel: MethodChannel? = null
     private var playerSettingsChannel: MethodChannel? = null
+    private var updateChannel: MethodChannel? = null
     private var pipAspectRatio: Rational? = null
     private val supportsPip by lazy {
         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
@@ -172,6 +174,38 @@ class MainActivity : FlutterActivity() {
                         window.clearFlags(FLAG_KEEP_SCREEN_ON)
                     }
                     result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+        val updatePrefs = getSharedPreferences("aniparser_updates", Context.MODE_PRIVATE)
+        val releaseTag = Regex("v(0|[1-9][0-9]{0,5})[.](0|[1-9][0-9]{0,5})[.](0|[1-9][0-9]{0,5})")
+        updateChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aniparser/updates")
+        updateChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "state" -> result.success(mapOf(
+                    "version" to packageManager.getPackageInfo(packageName, 0).versionName,
+                    "abis" to Build.SUPPORTED_ABIS.toList(),
+                    "dismissed" to updatePrefs.getString("dismissed", null),
+                ))
+                "dismiss", "openRelease" -> {
+                    val tag = call.arguments as? String
+                    if (tag == null || !releaseTag.matches(tag)) {
+                        result.error("release", null, null)
+                    } else if (call.method == "dismiss") {
+                        updatePrefs.edit().putString("dismissed", tag).apply()
+                        result.success(null)
+                    } else {
+                        try {
+                            // Always construct a URL for this repository. Do not
+                            // navigate to arbitrary URLs supplied by a release.
+                            val url = Uri.parse("https://github.com/Sinedka/aniparser-mobile/releases/tag/$tag")
+                            startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+                            result.success(null)
+                        } catch (_: RuntimeException) {
+                            result.error("browser", null, null)
+                        }
+                    }
                 }
                 else -> result.notImplemented()
             }
@@ -442,6 +476,8 @@ class MainActivity : FlutterActivity() {
         window.clearFlags(FLAG_KEEP_SCREEN_ON)
         playerSettingsChannel?.setMethodCallHandler(null)
         playerSettingsChannel = null
+        updateChannel?.setMethodCallHandler(null)
+        updateChannel = null
         pipChannel?.setMethodCallHandler(null)
         pipChannel = null
         frames.setMethodCallHandler(null)

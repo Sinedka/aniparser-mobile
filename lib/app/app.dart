@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,6 +23,7 @@ import '../features/settings/logs_page.dart';
 import '../features/settings/player_settings_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/library/poster_statuses.dart';
+import '../features/updates/app_updates.dart';
 import 'app_shell.dart';
 import 'offline_mode.dart';
 import 'theme.dart';
@@ -83,10 +85,15 @@ class _AniParserState extends State<AniParser> {
   void initState() {
     super.initState();
     subscribe();
+    updates.start();
   }
 
   final _navigationJournal = _NavigationJournal();
   final offline = OfflineMode();
+  late final updates = AppUpdates(
+    offline,
+    enabled: Platform.isAndroid && widget.core == callCore,
+  );
   late PresenceReporter presence = PresenceReporter(widget.core, offline);
   late DownloadQueue downloads = DownloadQueue(widget.core);
 
@@ -108,6 +115,7 @@ class _AniParserState extends State<AniParser> {
     sessionRevision.dispose();
     unread.dispose();
     presence.dispose();
+    updates.dispose();
     offline.dispose();
     downloads.dispose();
     super.dispose();
@@ -123,15 +131,18 @@ class _AniParserState extends State<AniParser> {
       notifier: unread,
       child: OfflineScope(
         offline,
-        child: Presence(
-          presence,
-          child: DownloadScope(
-            downloads,
-            child: ValueListenableBuilder(
-              valueListenable: libraryRevision,
-              child: child!,
-              builder: (_, revision, navigator) =>
-                  PosterStatuses(widget.core, child: navigator!),
+        child: UpdateScope(
+          updates,
+          child: Presence(
+            presence,
+            child: DownloadScope(
+              downloads,
+              child: ValueListenableBuilder(
+                valueListenable: libraryRevision,
+                child: child!,
+                builder: (_, revision, navigator) =>
+                    PosterStatuses(widget.core, child: navigator!),
+              ),
             ),
           ),
         ),

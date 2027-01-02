@@ -4,6 +4,7 @@ import '../../core/core_api.dart';
 import '../lists/lists_page.dart';
 import '../../shared/widgets/quick_links.dart';
 import '../account/notifications_page.dart';
+import '../updates/update_widgets.dart';
 import 'poster_shelf.dart';
 
 class HomePage extends StatelessWidget {
@@ -33,6 +34,7 @@ class HomePage extends StatelessWidget {
         ),
         sliver: SliverList.list(
           children: [
+            const UpdateBanner(),
             PosterShelf(
               'Продолжить просмотр',
               '/library?tab=history',

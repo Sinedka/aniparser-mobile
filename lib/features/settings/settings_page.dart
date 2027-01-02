@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/widgets/page_header.dart';
 import '../downloads/download_queue.dart';
+import '../updates/update_widgets.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -58,6 +59,7 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 20),
+            const UpdateSettingsTile(),
             ListTile(
               leading: const Icon(Icons.info_outline),
               title: const Text('О приложении'),
