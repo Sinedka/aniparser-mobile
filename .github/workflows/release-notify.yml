@@ -1,0 +1,29 @@
+name: Notify Telegram on stable release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-release-${{ github.repository }}-${{ github.event.release.id }}
+  cancel-in-progress: false
+
+jobs:
+  telegram-notify:
+    if: github.event.release.draft == false && github.event.release.prerelease == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout the released revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Announce published stable release
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 .github/scripts/release_notify.py
